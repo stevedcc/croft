@@ -1,34 +1,99 @@
 # Brief 20b: a release reaches production only after its smoke tests pass (issue #135)
 
-*Amendment history: round 1 at 1f07228 (drafted against f51a113). Round 2 (this text) folds in the
-GLM r1 and MiMo r1 reviews and #137's review notes for #135; the branch now has origin/main
-52f90e0 merged in, and line numbers are those of that tree.*
+*Amendment history: round 1 at 1f07228 (drafted against f51a113). Round 2 (2851836) folded in the
+GLM r1 and MiMo r1 reviews and #137's review notes for #135; the branch has origin/main 52f90e0
+merged in, and line numbers are those of that tree. Round 3 (this text): controller ruling, so the
+implementer never touches GitHub; pushes, dispatches, re-runs and branch clean-up are the
+controller's, at hand-off points H1-H8.*
 
 Read AGENTS.md first and follow it. One commit per item. Every item is a workflow or its docs,
-which can't be unit tested. Per rule 1, the evidence is real GitHub runs, quoted in each commit
-message: run URLs, `gh run view` job tables and `gh api` package listings. Cite jobs and steps by
-name in commit messages, not by line number: the line numbers below are for the current tree only.
+which can't be unit tested. Per rule 1, the evidence is real GitHub runs: run URLs, `gh run view`
+job tables and `gh api` package listings. Cite jobs and steps by name in commit messages, not by
+line number: the line numbers below are for the current tree only.
 
-**Pushing and dispatching exception.** You MAY:
-- push your branch `brief/20b` to `origin` with `git push` over SSH. `origin` is
-  `git@github.com:stevedcc/croft.git`. The GitHub API and OAuth tokens can't push changes to
-  workflow files (no `workflow` scope), so never use them for this. This covers the throwaway
-  break-it-once commits below and their reverts;
-- open ONE draft PR. When the orchestrator merges it, it must be a merge commit;
-- dispatch `release.yml` **on `brief/20b` only**, which is the test path:
-  `gh workflow run release.yml --repo stevedcc/croft --ref brief/20b -f test_tag=ci-test`;
-- re-run jobs of those test-path runs (`gh run rerun <id> [--job <job id>|--failed]`);
-- delete the branch `ci-test-released` at the end (`git push origin --delete ci-test-released`),
-  which item 2 creates.
+### You never touch GitHub: the controller does, at hand-off points
 
-**Never:**
-- push a tag, dispatch on a tag, or dispatch `auto-release.yml` with `dry_run=false`;
-- push to `main`, or create or move the `released` branch;
-- delete GHCR package versions;
-- change repository settings, rulesets or secrets.
+This is the controller's ruling, and it replaces any push, PR or dispatch permission. **You never:**
+- push;
+- open a PR;
+- dispatch or re-run a workflow;
+- create or delete a branch on GitHub;
+- call `gh api`.
 
-Three things are proven only at the next real release, by the orchestrator: item 2 on a stable
-tag, and the `X.Y.Z`/`X.Y`/`latest` tags of item 1. No `src/` change, so no E2E run.
+The workflow can only be tested from pushed commits, so the brief defines **hand-off points**
+(H1–H8 below, in order). At each one:
+- **you** commit locally, then stop with a report that names exactly what the controller must do
+  (the commands below, filled in with your shas) and the evidence to collect;
+- **the controller** does it and resumes you with the run ids and outputs.
+
+Then you check those outputs against the expected results listed here. If one doesn't match,
+that is a finding to debug (`systematic-debugging`), not a step to skip.
+
+Because the commits are pushed before their runs exist, the run evidence can't sit in each item's
+commit message. Each item's message describes the change and names its hand-offs. **All quoted run
+evidence goes into one final `git commit --allow-empty` "Brief 20b: release-gate run evidence"**,
+after item 3, and your final report repeats it.
+
+What the controller does, and never more:
+- pushes `brief/20b` over SSH (`git push origin brief/20b`; the API and OAuth tokens can't push
+  workflow files);
+- dispatches `gh workflow run release.yml --repo stevedcc/croft --ref brief/20b -f test_tag=ci-test`;
+- re-runs the jobs you name;
+- reads with `gh api … --paginate`, `gh run view`, `gh run download`, `git ls-remote`,
+  `cosign verify` and `gh attestation verify`;
+- deletes `ci-test-released` at the end.
+
+Nobody pushes a tag, dispatches on a tag or runs `auto-release.yml` with `dry_run=false` for this
+brief. Nobody pushes `main`, creates `released`, deletes GHCR versions, or changes settings,
+rulesets or secrets.
+
+Three things are proven only at the next real release, by the controller: item 2 on a stable tag,
+and the `X.Y.Z`/`X.Y`/`latest` tags of item 1. No `src/` change, so no E2E run.
+
+### Hand-off points, in order
+
+Every hand-off asks the controller for the same outputs on the run (`<sha7>` is the short sha of
+the dispatched commit):
+- `gh run view <id> --repo stevedcc/croft --json jobs,attempt --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`;
+- `gh run download <id> -n digest-api -n digest-web`, which gives the `.tsv` digests;
+- for `croft-api` and `croft-web`:
+  `gh api --paginate /users/stevedcc/packages/container/croft-<x>/versions --jq '.[] | select((.metadata.container.tags | index("ci-test-<sha7>")) or .name == "<digest>") | [.name, .created_at, .updated_at, (.metadata.container.tags | join(","))] | @tsv'`;
+- the failing step's log lines (`gh run view <id> --log-failed`).
+
+The hand-offs:
+
+- **H1, green test path (item 1).** You commit item 1. The controller pushes and dispatches.
+  - **Extra outputs:** the `Tag` log's `docker buildx version` line, and for both images
+    `cosign verify ghcr.io/stevedcc/croft-<x>:ci-test-<sha7> --certificate-identity-regexp '^https://github\.com/stevedcc/croft/\.github/workflows/release\.yml@refs/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
+    and `gh attestation verify oci://ghcr.io/stevedcc/croft-<x>:ci-test-<sha7> --repo stevedcc/croft`.
+- **H2, break-it-once A, three attempts of one run.** You commit throwaway A. The controller pushes
+  and dispatches. Then:
+  - after attempt 1, the controller collects the outputs and re-runs only `Tag`
+    (`gh run rerun <id> --job <Tag's databaseId>`);
+  - after attempt 2, outputs again, then `gh run rerun <id> --failed`;
+  - after attempt 3, outputs again.
+- **H3, break-it-once B.** You commit the revert of A and then throwaway B. The controller pushes
+  and dispatches.
+- **H4, break-it-once C.** You commit the revert of B and then throwaway C. The controller pushes
+  and dispatches.
+- **H5, `base` creates `ci-test-released` (item 2).** You commit the revert of C and then item 2.
+  The controller pushes and dispatches.
+  - **Extra outputs:** `git ls-remote https://github.com/stevedcc/croft refs/heads/ci-test-released`
+    after the run, and the read-only compares
+    `gh api repos/stevedcc/croft/compare/v0.7.13...v0.7.15 --jq .status` and
+    `…/v0.7.15...v0.7.13 --jq .status`.
+- **H6, break-it-once D.** You commit throwaway D. The controller runs `git ls-remote` for
+  `ci-test-released`, pushes, dispatches, and runs `git ls-remote` again after the run.
+- **H7, the `workflows`-permission test.** You commit the revert of D. The controller pushes and
+  dispatches.
+  - `base` must fast-forward `ci-test-released` across commits that changed `release.yml`.
+  - **Extra outputs:** `base`'s full log, and `git ls-remote` for `ci-test-released`.
+  - **If the log shows the `workflows` permission refusal, you stop the brief there and report it**
+    (rule 8). Don't change the design.
+- **H8, clean-up and PR.** You commit item 3 and the evidence commit, then report.
+  - The controller deletes `ci-test-released` (`git push origin --delete ci-test-released`) and
+    pushes `brief/20b`.
+  - The controller opens one draft PR. Its eventual merge must be a merge commit.
 
 **Precondition (met as of 52f90e0):** the arm64 smoke fix #137 (merge 4c9064a, `--platform` on
 `docker image inspect`) is on `origin/main` and merged into this branch (8ebc76a). Check it:
@@ -259,12 +324,12 @@ docker/buildx at tag **v0.39.1**, the version on `ubuntu-latest` today):
 - `gh release create` is not re-run-safe: it fails if the Release exists. That doesn't block
   deployment because `base` no longer waits for `release` (item 2).
 
-### Evidence for item 1 (commit message)
+### Evidence for item 1 (from H1-H4, into the final evidence commit)
 
 Use `--paginate` on every `gh api …/versions` call: a run leaves about five versions per image, so
 one page can miss the digest (GLM F14). `<sha7>` is the dispatched commit's short sha.
 
-**1. Green test path.** Push your item-1 commit and dispatch. Quote:
+**1. Green test path (H1).** Quote:
 - the job table from
   `gh run view <id> --repo stevedcc/croft --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`.
   `Tag` must start after the last of the four `Smoke` legs completed;
@@ -281,17 +346,17 @@ one page can miss the digest (GLM F14). `<sha7>` is the dispatched commit's shor
 **2. Break-it-once A: a red smoke, a lone `tag` re-run, then the flake recovery** (MiMo F7a, F7b).
 - **The throwaway commit** sets the probe step's
   `EXPECTED_VERSION: ${{ github.run_attempt == 1 && format('{0}-broken', needs.version.outputs.app) || needs.version.outputs.app }}`.
-  Dispatch it.
+  Hand-off H2.
 - **Attempt 1:** all four `Smoke` legs fail ("the image reports version …") and `Tag` is skipped.
   For both packages, no version carries `ci-test-<sha7>`:
   `gh api --paginate … --jq '[.[] | select(.metadata.container.tags | index("ci-test-<sha7>"))] | length'`
   gives `0`. The untagged index named after the recorded digest exists
   (`select(.name == "<digest>") | .metadata.container.tags` gives `[]` or only a `sha256-…` tag).
 - **Attempt 2:** re-run **only** `Tag`
-  (`gh run rerun <id> --job <Tag's databaseId from gh run view --json jobs>`). Quote what GitHub
+  (the controller, in H2). Quote what GitHub
   does, skipped or run. If it ran, the marker check must refuse ("no passing smoke leg"). Either
   way, `ci-test-<sha7>` is still absent.
-- **Attempt 3:** `gh run rerun <id> --failed`. The smoke legs pass (attempt ≠ 1), and `Tag` tags
+- **Attempt 3:** "re-run failed jobs" (the controller, in H2). The smoke legs pass (attempt ≠ 1), and `Tag` tags
   **the same digest** as attempt 1: quote the `.tsv` digest from both attempts and the tag's
   `.name`. This proves the README's flake-recovery promise.
 - **Revert** the throwaway commit with `git revert`, keeping both in history so the cited sha stays
@@ -299,7 +364,7 @@ one page can miss the digest (GLM F14). `<sha7>` is the dispatched commit's shor
 
 **3. Break-it-once B: the graph alone does not gate** (MiMo F7b).
 - **The throwaway commit** sets `tag`'s `needs: [image]` (smoke not awaited) and
-  `EXPECTED_VERSION: ${{ needs.version.outputs.app }}-broken`. Dispatch it.
+  `EXPECTED_VERSION: ${{ needs.version.outputs.app }}-broken`. Hand-off H3.
 - **Expected:** `Tag` runs and fails on the marker check ("no passing smoke leg …"), whether it
   started before or after the legs failed. No `ci-test-<sha7>` tag exists.
 - **Revert** the throwaway commit.
@@ -307,7 +372,7 @@ one page can miss the digest (GLM F14). `<sha7>` is the dispatched commit's shor
 **4. Break-it-once C: the pre-check refuses a re-written index** (GLM F13).
 - **The throwaway commit** adds `--annotation 'index:org.croft.break=1'` to **both** the `--dry-run`
   and the real `create` in step 3 of the script. An annotation forces buildx off the carbon-copy
-  path. Smoke stays healthy. Dispatch it.
+  path. Smoke stays healthy. Hand-off H4.
 - **Expected:** `Tag` fails with "imagetools would publish sha256:… not the tested …", and no
   `ci-test-<sha7>` tag exists for either image.
 - **Revert** the throwaway commit.
@@ -403,26 +468,26 @@ then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail
      log: if it names the `workflows` permission, that is the open risk above.
 - **Step summary:** `$BRANCH: <old> -> <new> ($GITHUB_REF_NAME)`.
 
-### Evidence for item 2 (commit message)
+### Evidence for item 2 (from H5-H7, into the final evidence commit)
 
-1. **The first dispatch after this commit creates `ci-test-released`.** Quote `base`'s log and
+1. **H5: the first run with this commit creates `ci-test-released`.** Quote `base`'s log and
    `git ls-remote origin refs/heads/ci-test-released`, whose sha equals the dispatched commit.
 2. **The fast-forward over a workflow change.** Make a throwaway commit **that changes
-   `release.yml`** (break-it-once D, below), revert it, and dispatch on the revert.
+   `release.yml`** (break-it-once D, below) and revert it; H7 runs on the revert.
    - `base` must fast-forward `ci-test-released` across commits that changed
      `.github/workflows/release.yml`. Quote the `compare` status `ahead` and the new sha.
    - If GitHub refuses with the `workflows` permission message, stop and report with the run URL.
 3. **Break-it-once D: the guard refuses untagged images.**
    - **The throwaway commit** sets `base`'s `needs: [image]` and makes smoke fail
-     (`EXPECTED_VERSION: …-broken`), so `tag` never runs. Dispatch it.
+     (`EXPECTED_VERSION: …-broken`), so `tag` never runs. Hand-off H6.
    - **Expected:** `base` fails on "does not resolve to the recorded digest" (or the tag is
      missing), and `ci-test-released` doesn't move: quote `git ls-remote` before and after.
-   - **Revert** the throwaway commit. The dispatch on the revert is step 2.
-4. **The `behind` and `ahead` paths against the live API, read-only:** run `compare` by hand for
+   - **Revert** the throwaway commit. The run on the revert (H7) is step 2.
+4. **The `behind` and `ahead` paths against the live API, read-only (the controller, in H5):** `compare` for
    `v0.7.13...v0.7.15` (`ahead`) and `v0.7.15...v0.7.13` (`behind`) and quote the statuses.
 5. **actionlint** again.
-6. **Finally:** delete `ci-test-released`.
-7. **The stable path is verified by the orchestrator at the next stable release:**
+6. **Finally:** the controller deletes `ci-test-released` (H8).
+7. **The stable path is verified by the controller at the next stable release:**
    `git ls-remote origin refs/heads/released` must equal `git rev-parse vX.Y.Z^{commit}`. Say
    that in the commit message.
 
@@ -475,7 +540,7 @@ report: nothing in `src/` changed, and this shows the tree is still green. Then
 
 In the report, list:
 - every run URL with its attempt numbers;
-- whether `ci-test-released` was deleted;
+- what the controller must do at H8 (delete `ci-test-released`, push, open the draft PR);
 - the owner actions below.
 
 ## Owner actions (not the agent's; the orchestrator relays them)
