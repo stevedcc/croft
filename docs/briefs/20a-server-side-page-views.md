@@ -205,20 +205,20 @@ Counted:
 - Firefox on iOS: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15`
 - Pale Moon: `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:102.0) Gecko/20100101 Goanna/6.7 Firefox/102.0 PaleMoon/33.5.0`
 
-Not counted (the numbers are the rules each one fails):
+Not counted (the numbers are all the rules each one fails):
 - Mastodon's link-preview fetcher (`FetchLinkCardService`: `"#{Mastodon::Version.user_agent} Bot"`,
   with `user_agent` = `Mastodon/<v> (http.rb/<v>; +https://<domain>/)`; both reviewers confirmed it
-  on `main`): `Mastodon/4.3.2 (http.rb/5.2.0; +https://mastodon.social/) Bot` (1)
+  on `main`): `Mastodon/4.3.2 (http.rb/5.2.0; +https://mastodon.social/) Bot` (1, 3)
 - Bluesky Cardy B (bluesky-social/social-app#6521, "keep stable a long time"):
   `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app) Chrome/W.X.Y.Z Safari/537.36`
   (1, 3)
-- Slack (`api.slack.com/robots`): `Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)` (1)
+- Slack (`api.slack.com/robots`): `Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)` (1, 3)
 - Discord: `Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)` (2, 3)
-- X: `Twitterbot/1.0` (1)
+- X: `Twitterbot/1.0` (1, 3)
 - Facebook: `facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)` (1)
-- Telegram: `TelegramBot (like TwitterBot)` (1)
+- Telegram: `TelegramBot (like TwitterBot)` (1, 3)
 - WhatsApp: `WhatsApp/2.23.20.0` (1)
-- LinkedIn: `LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)` (1)
+- LinkedIn: `LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)` (1, 3)
 - Googlebot desktop: `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/131.0.6778.204 Safari/537.36` (1, 3)
 - Googlebot Smartphone: `Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.204 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)`
   (3, through both `compatible;` and `bot`)
@@ -316,10 +316,18 @@ expand/contract step.
      it reaches the antiforgery check. That check's own log line, `MiddlewareAntiforgeryValidationFailed`,
      is `Debug` anyway.
 
+  Two preconditions hold:
+  - The antiforgery middleware validates this request only because `RazorComponentEndpointFactory`
+    adds `RequireAntiforgeryTokenAttribute` to every component endpoint.
+  - .NET 11's `CsrfProtectionMiddleware` (`src/DefaultBuilder/src/Internal`) runs first and logs
+    `RequestFailedValidation` at `Debug` only.
+
   So a dead beacon gets a 400 and leaves no line at Warning or above. No endpoint is kept.
 
-  Item 3 confirms this once on the E2E stack: send exactly that request (body
-  `{"postId":"<any guid>","referrer":""}`) with `curl`, and check the instance's Web log
+  Item 3 confirms this once on the E2E stack. Send exactly that request: `curl -sS -o /dev/null -w
+  '%{http_code}' -X POST -H 'Content-Type: text/plain;charset=UTF-8' --data
+  '{"postId":"<any guid>","referrer":""}' <web url>/api/analytics/pageview`, with no cookie. A bare
+  `--data` would send a form content type and test a different branch. Then check the instance's Web log
   (`/tmp/blog-e2e-<N>-web.log`) for the request's lines. Record the status and the log lines in the
   commit. If the answer is not 400, or anything is logged at Warning or above, stop and report: the
   source says otherwise, so that would be a finding, not a branch to take.
@@ -370,7 +378,8 @@ existing E2E suite must stay green after this item.
   (`tests/Croft.Web.Tests/Warmup/WarmupContractTests.cs:131-155`). It already records the level and
   the category. Add the event name as a trailing optional record member:
   `CapturedLog(LogLevel Level, string Category, string Message, string? EventName = null)`, filled
-  from `eventId.Name`. No existing construction or assertion changes. The private nested providers
+  from `eventId.Name` in its one construction (`WarmupContractTests.cs:153`), which is the only line
+  that changes. No existing assertion changes. The private nested providers
   elsewhere (`BackchannelLogoutEndpointTests` keeps strings only, `ApiOutageTests`,
   `CspReportTests`, `KeyRingEncryptionTests`) stay as they are.
 - **Staff cookies.** `AuthCookie.SignInAsync`, with the token entry's expiry a fixed
@@ -473,7 +482,6 @@ One commit: the removal and every test that depended on the beacon, so the suite
 - `Program.cs`: remove `MaxBeaconBytes`, the endpoint (`:597-676`), `ReadAtMostAsync` (`:1071`, used
   only there) and the CSP comment at `:274-276`. Keep the sentence about no contributor only if it
   still says something true.
-- The dead-beacon confirmation from "Rolling deploy" (400, no Warning; no endpoint kept).
 - `SiteFilesService.cs:36`: remove `/api/analytics/pageview`. The `/api/` prefix stays reserved
   (`ReservedPrefixes`), and `SiteFilesServiceTests.cs:186` (`/api/anything`) must still pass.
 - **Stale comments under `src/` and `tests/`** (comments and descriptions only):
@@ -487,6 +495,9 @@ One commit: the removal and every test that depended on the beacon, so the suite
   - The E2E comments in the table below.
 - New code and new tests don't use the words "beacon" or "sendBeacon". The history lives in the
   register's Retired line, this brief and the commits.
+
+**Evidence, not code:** run the dead-beacon confirmation from "Rolling deploy" and record its
+status and log lines in this commit.
 
 **`docs/workarounds.md`:**
 - Remove the `### W-044` entry and its markers.
@@ -553,17 +564,24 @@ is kept with its expected value. Name each line below in the commit message.
 | `tests/Croft.Web.Tests/Components/PostPageLoadTests.cs:51-54` (`data-post-id`) | **Deleted**. The attribute is removed, and the post id now travels in the header (Item 2 tests 1-2) |
 | `tests/Croft.Web.Tests/ForwardedHeadersOnceTests.cs:32-41`, `:112-121` | **Input change**: probe with `GET /api/media/{guid}`, which goes through the same `ForwardVisitor`. The address assertions stay. The expected status becomes what the media proxy answers through the stub (state it) |
 | `tests/Croft.Web.Tests/ClientRequestLimitTests.cs:301-302` | **Input change**: `POST /csp-report` with `Content-Type: application/csp-report` on the raw request. Without it `CspReportEndpoint.cs:28-34` answers 415 before reading the body. The 408 assertion stays |
-| `tests/Croft.Web.Tests/Warmup/WebWarmupPlanTests.cs:69-77` `WarmupRequests_AreNeverCountedAsPageViews` | **Kept, assertion changed (rule 5, name it in the commit).** Today it asserts that `api.Requests` holds no `analytics` path (`:75-76`). With asynchronous forwards that would pass even if the warm-up were counted, because the forward could arrive after the assertion.<br>• **Capture:** `WarmUpAsync`'s factory adds Item 2's capturing `DelegatingHandler` on `"BlogApi"`, in front of the stub. It answers page-view POSTs itself, so they never reach `api.Requests`.<br>• **Sentinel:** after the warm-up, the test GETs the warm-up's own post (`FullSite()`'s one post) with the Firefox UA and waits for that forward. The warm-up sends no UA, so the two are told apart by UA.<br>• **New assertions:** the capture channel holds **exactly one** forward, with the Firefox UA, and `api.Requests` still holds no `analytics` path.<br>• **`because`:** "warm-up requests send no browser user agent" |
+| `tests/Croft.Web.Tests/Warmup/WebWarmupPlanTests.cs:69-77` `WarmupRequests_AreNeverCountedAsPageViews` | **Kept, assertion changed (rule 5, name it in the commit).** Today it asserts that `api.Requests` holds no `analytics` path (`:75-76`). With asynchronous forwards that would pass even if the warm-up were counted, because the forward could arrive after the assertion.<br>• **Capture:** `WarmUpAsync`'s factory adds Item 2's capturing `DelegatingHandler` on `"BlogApi"`, in front of the stub. It answers page-view POSTs itself, so they never reach `api.Requests`.<br>• **Plumbing:** `WarmRun` (`:129`) holds only an `IDisposable`, so add an `HttpClient Client` to it, created by `factory.CreateClient()` on the same factory, which the test uses for the sentinel.<br>• **Sentinel:** after the warm-up, the test GETs the warm-up's own post (`FullSite()`'s one post) with the Firefox UA and waits for that forward. The warm-up sends no UA, so the two are told apart by UA.<br>• **New assertions:** the capture channel holds **exactly one** forward, with the Firefox UA, and `api.Requests` still holds no `analytics` path.<br>• **`because`:** "warm-up requests send no browser user agent" |
 | `tests/Croft.Api.Tests/*` posting to `/api/analytics/pageview` | **Unchanged**: the API endpoint stays |
 
 **E2E tests** in `tests/Croft.Web.E2E/ServerPageViewE2ETests.cs` (`: WebTest`), each creating its own
 posts:
+Every visit below whose count is asserted is made in an **anonymous reader context**
+(`NewReaderContextAsync()`), never on `Page`. `Page` is signed in as the admin by the post-creating
+helper and is used only to create posts and read the analytics page. A visit on `Page` would be
+`staff`, never counted.
+
 1. `AnAnonymousReader_IsCountedOnce`: a reader context loads the post, and
    `AssertTotalViewsEventuallyAsync(post, 1)`.
-2. `AReload_DoesNotCountAgain`: load, reload, sentinel, and the post shows 1 (the API's
+2. `AReload_DoesNotCountAgain`: in one reader context, load, reload, then the sentinel. The post
+   shows 1 (the API's
    same-reader-same-day dedupe, end to end; a reload across midnight UTC is covered by the 18e
    grace).
-3. `EnhancedNavigation_CountsThePostNavigatedTo`: from the home page, click through to the post.
+3. `EnhancedNavigation_CountsThePostNavigatedTo`: in a reader context, from the home page, click
+   through to the post.
    Assert it was enhanced, as `CspPublicPagesTests` does with a window marker. The post shows 1.
 4. `Staff_AreNotCounted`: the signed-in admin (`Page`, a reader UA through `WebTest`) opens the
    post. An anonymous reader context opens the sentinel, so the sentinel itself counts. The post
@@ -577,8 +595,11 @@ And in `tests/Croft.Web.E2E/ServerPageViewOutputCacheTests.cs` (`: StaticReading
    headless Chromium string from Item 1 (not a reader, so not counted). Use a browser, not an
    `HttpClient`: the cache key includes the negotiated encoding (`ReadingPageCompression.cs:93-121`).
    A plain `HttpClient` sends no `Accept-Encoding` and fills the `identity` entry, while the browser
-   negotiates `br` and would miss. Then a reader context loads the post. Assert that the main document response has an `Age`
-   header (it was a hit) and the post shows 1.
+   negotiates `br` and would miss. Then a reader context loads the post. Assert that the main
+   document response has an `Age` header (it was a hit) and the post shows 1.
+   `StaticReadingTest.PublishAsync` (`:22-35`) publishes through the API and never signs `Page` in,
+   so this test calls `LoginAsync(Page, "admin@example.com", "password")` itself before
+   `AssertTotalViewsEventuallyAsync`.
 
 Break-it-once (one run of the affected classes each, recorded in the commit, reverted):
 - Comment out the `UseMiddleware<PageViewCountingMiddleware>()` line. Tests 1, 2, 3 and 6 must
@@ -586,11 +607,16 @@ Break-it-once (one run of the affected classes each, recorded in the commit, rev
 - Drop the staff check. Test 4 must fail.
 - Make `ReaderAgent.IsReader` return true. Test 5 must fail.
 
-**Evidence grep, exact.** Run:
+**Evidence grep, exact.** Stage the item's changes first (`git add` of exactly your paths, then
+`git diff --cached --stat`). Then run the grep on the **index**, which holds exactly what the commit
+will contain. That leaves out `bin/`, `obj/`, `TestResults/`, screenshots, Playwright's bundled
+package under `bin/…/.playwright/` and anything else a build or test run leaves, tracked or not:
 
 ```
-grep -rnIc "analytics\.js\|recordPageView\|blogAnalytics\|sendBeacon\|VisitPostCountingBeacons\|W-044\|analytics/pageview\|beacon" \
-  src/Croft.Web tests/Croft.Web.Tests tests/Croft.Web.E2E docs/workarounds.md | grep -v ':0$' | sort
+git grep --cached -I -c \
+  -e 'analytics\.js' -e recordPageView -e blogAnalytics -e sendBeacon -e VisitPostCountingBeacons \
+  -e W-044 -e analytics/pageview -e beacon \
+  -- src/Croft.Web tests/Croft.Web.Tests tests/Croft.Web.E2E docs/workarounds.md
 ```
 
 The output must be **exactly** these six lines (file and count of matching lines). Paste it into the
@@ -650,13 +676,13 @@ the same way:
 - when you open a post on this site, including moving to it from another page of the site, the
   server counts the view. No cookie and no script are used. Prefetches and prerenders that your
   browser marks as such are not counted;
-- it stores a keyed hash of your IP address. The address itself is not stored in readable form, and
+- it stores a keyed hash of the IP address the server saw. The address itself is not stored in readable form, and
   the hash changes every day: on one day the same pseudonym appears for every post you view, but
   rows can't be linked across days by the hash;
 - it also stores your browser's user-agent string, the page that linked here if your browser sends
   it (for a page of this site, only its address without the query or fragment), and the time;
-- these rows are used only for per-post view counts, never shared, and deleted after 90 days. The
-  per-post totals are kept;
+- these rows are used only for per-post view counts, never shared, and deleted after 90 days (the
+  default retention). The per-post totals are kept;
 - the legal basis is our legitimate interest in knowing which articles are read (Art. 6(1)(f)
   GDPR). You can object (Art. 21 GDPR) through the contact address in the Impressum. The site
   cannot recognise you, so it can find and delete past rows only if you tell it the IP address and
@@ -837,3 +863,30 @@ the three API comments, the smoke-test step), the body is authoritative.
   - the `AssertTotalViewsEventuallyAsync` precondition and its fail-fast login check.
 - **Shutdown loss shows in no metric** (MiMo, observation). **Accepted** as a doc-comment clause.
 - **The four round-2 rejections.** Both reviewers confirmed them. No change.
+
+**Round 4 (2026-12-04), from GLM r3 and MiMo r3** (MiMo: ready).
+- **The evidence grep reads `bin/` and `obj/`** (GLM I1). **Accepted**, and widened: the gate now
+  runs `git grep --cached` on the staged index. That leaves out every build and test artefact
+  (`bin/`, `obj/`, Playwright's bundled package, `TestResults/`, screenshots), tracked or not. The
+  six expected lines are unchanged, because `git grep -c` prints `path:count` in path order.
+- **Test 6 is never signed in; tests 2 and 3 don't name their context** (GLM M1). **Accepted**:
+  test 6 calls `LoginAsync` itself. Every counted visit is in an anonymous reader context, stated
+  once above the E2E tests.
+- **"90 days" and "the IP address the server saw"** (GLM M2). **Accepted** in the privacy text.
+- **The "Code:" bullet for the confirmation names no action** (MiMo Minor 1). **Accepted**: it is
+  now an "Evidence, not code" step.
+- **No way to send the `WebWarmupPlanTests` sentinel** (MiMo Minor 2). **Accepted**: `WarmRun`
+  gains a `Client` from the same factory.
+- **The `CapturedLog` sentence contradicts itself** (MiMo nit). **Accepted**: the one construction
+  at `:153` changes, and no assertion does.
+- **The curl command was not spelled out** (MiMo nit). **Accepted**: the exact `curl` with
+  `Content-Type: text/plain;charset=UTF-8` and no cookie is in the body.
+- **The not-counted rows' rule annotations were incomplete** (MiMo nit). **Accepted**: Mastodon,
+  Slack, X, Telegram and LinkedIn are now (1, 3), and the header says "all the rules".
+- **"The days you used" is off by one under the midnight grace** (MiMo nit). **Rejected**: a row's
+  `Day` is the day it was stored. A view the grace drops stores no row, so nothing exists to find
+  for that day, and the rows that do exist are found from the days they carry.
+- **The dead beacon's preconditions** (GLM section 2). **Recorded in the body**: the
+  `RequireAntiforgeryTokenAttribute` on component endpoints, and `CsrfProtectionMiddleware` logging
+  at `Debug` (checked in `release/11.0`).
+
