@@ -28,7 +28,7 @@ internal static class ApiImageProxy
         }
 
         // The API's per-client limit counts the visitor, not this pod: it honours X-Visitor-IP only
-        // beside the ingest key (the same pairing the page-view beacon uses).
+        // beside the ingest key (the same pairing the page-view forward uses).
         ForwardVisitor(request, context, configuration);
 
         // Disposed when the copy ends or fails (a reader aborted by the minimum data rate), so a

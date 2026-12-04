@@ -15,7 +15,7 @@ public static class ApiMetrics
     private static readonly Counter<long> PageViews = Meter.CreateCounter<long>(
         "croft.page_views.recorded",
         unit: "{page_view}",
-        description: "Page-view beacons, by deduplication outcome.");
+        description: "Page views, by deduplication outcome.");
 
     private static readonly Counter<long> PostsPublished = Meter.CreateCounter<long>(
         "croft.posts.published",

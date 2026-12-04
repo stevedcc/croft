@@ -299,7 +299,7 @@ public class ClientRequestLimitTests
         var stream = socket.GetStream();
         // Promises a body, then sends none of it.
         var request = Encoding.ASCII.GetBytes(
-            $"POST /api/analytics/pageview HTTP/1.1\r\nHost: {address.Authority}\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n");
+            $"POST /csp-report HTTP/1.1\r\nHost: {address.Authority}\r\nContent-Type: application/csp-report\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n");
         await stream.WriteAsync(request);
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));

@@ -43,7 +43,7 @@
        headings. Related posts render as a card section in the text column below the body; the
        layout's explicit placements (text column below the body, rail in its own column) keep
        both where they belong no matter which of them renders. *@
-    <div class="post-layout @(_rendered.Headings.Count >= 2 ? "post-layout--contents-panel" : string.Empty)" data-post-id="@_post.Id">
+    <div class="post-layout @(_rendered.Headings.Count >= 2 ? "post-layout--contents-panel" : string.Empty)">
         <PostBody Markdown="@_rendered" />
         @* The discussion: the replies of the post's Mastodon and Bluesky announcements, directly after the
            body (brief 12b). Static markup; renders nothing without a linked announcement or a discussion. *@

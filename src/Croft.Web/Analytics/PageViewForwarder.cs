@@ -5,7 +5,7 @@ using Croft.Web.Telemetry;
 namespace Croft.Web.Analytics;
 
 /// <summary>
-/// Sends the queued page views to the API (<c>POST /api/analytics/pageview</c>), one at a time,
+/// Sends the queued page views to the API (a POST to <see cref="ApiPath"/>), one at a time,
 /// through the "BlogApi" client, with the reader's address and the ingest key
 /// (<see cref="ApiImageProxy.ForwardVisitor(HttpRequestMessage, string?, IConfiguration)"/>) and the
 /// reader's user agent. The API stamps the view with its own clock, so this needs none.

@@ -394,13 +394,6 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `BlogApiClientTests`, `TokenSessionEventsTests`, `PostEditPageSessionTests`, E2E `SessionLossTests`.
 - **Upgrade check:** re-run all four after an ASP.NET Core authentication change. **Re-checked on 11.0 RC 2 (16a):** still needed: `BlogApiClientTests`, `TokenSessionEventsTests`, `PostEditPageSessionTests` and E2E `SessionLossTests` pass on 11.0 RC 2. ASP.NET Core 11 now hands refreshed principals to circuits, which does not cover a session that is gone (no token at all).
 
-### W-044: The page-view beacon body read as raw JSON
-
-- **Library:** `navigator.sendBeacon` posts JSON as `text/plain`, so content-type-checked request JSON helpers would reject it.
-- **Our code:** `wwwroot/js/analytics.js` sends the beacon; `Program.cs` reads it with `JsonSerializer.DeserializeAsync` on the raw body.
-- **Fails without it:** E2E `AnalyticsViewCountTests`.
-- **Upgrade check:** re-run it after an ASP.NET Core minimal-API upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: E2E `AnalyticsViewCountTests` pass on 11.0 RC 2.
-
 ### W-045: `/backchannel-logout` mapped outside the router
 
 - **Library:** the Blazor catch-all would demand an antiforgery token for the IdP's form POST, and `ReadFormAsync` throws `InvalidDataException` or `IOException` on a malformed body.
@@ -481,7 +474,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 ### W-101: HEAD requests are answered as the GET they stand for
 
 - **Library:** ASP.NET Core routing matches a request only against endpoints that list its method. `MapGet` endpoints and the Razor components router list GET alone, so `HEAD /`, `/robots.txt`, `/feed.xml` and every other page answered an error (404 on a local instance; issue #5 saw 405 on the live site) and link checkers and uptime monitors that use HEAD reported the site as broken.
-- **Our code:** `HeadRequestMiddleware` (`Services/HeadRequestMiddleware.cs`, registered in `Program.cs` before routing): a HEAD runs the whole pipeline as a GET, so rate limiting, antiforgery, circuit admission and the output cache treat it exactly as they treat the GET (the cache stores the page the GET would have, never an empty one), and the response body is discarded.
+- **Our code:** `HeadRequestMiddleware` (`Services/HeadRequestMiddleware.cs`, registered in `Program.cs` before routing): a HEAD runs the whole pipeline as a GET, so rate limiting, antiforgery, circuit admission and the output cache treat it exactly as they treat the GET (the cache stores the page the GET would have, never an empty one), and the response body is discarded. `PageViewCountingMiddleware` sits outside `HeadRequestMiddleware` so it sees the real method.
 - **Fails without it:** `HeadRequestTests` (status, Content-Type, CSP and `Cache-Control` equal to the GET's, no body, on `/`, a post, `/robots.txt`, `/feed.xml`, `/sitemap.xml`, `/health/live`; a HEAD before a GET leaves the GET the full page).
 - **Upgrade check:** if routing or `MapGet` starts to answer HEAD for GET endpoints by itself, remove the middleware and run `HeadRequestTests`. **Re-checked on 11.0 RC 2 (16a):** still needed: with `HeadRequestMiddleware` removed, every `HeadRequestTests` case fails on 11.0 RC 2 (routing still matches GET endpoints only).
 
@@ -791,12 +784,14 @@ compensates for a dependency's behaviour.
 - S13: the font loading and fluid typography are design.
 - T11: `AddMemoryCache` `SizeLimit` is the documented way to bound the cache.
 - L2: the axe gate is a test policy; the MudBlazor causes it finds are W-037, W-038 and W-039.
+- 20a: `Post.razor` sets `Croft-Post-Id` in `OnParametersSetAsync`, before the response starts, and the output cache replays it on a hit. Both are documented behaviour (headers are set before the response starts; the cache stores response headers), so it is not a workaround. `ServerPageViewTests.ACachedPost_StillCountsForTheNextReader` pins it.
 
 ## Retired
 
 IDs that no longer have an entry. They are never reused. These are plain lines, not headings, so
 `WorkaroundRegisterTests` checks that none of them has a `###` entry or a marker.
 
+- W-044: the page-view beacon was removed in brief 20a (issue #130): views are counted on the server when a post page is served (`PageViewCountingMiddleware`), and nothing parses a `text/plain` body any more.
 - W-106: the warm-up contract tests' real-Kestrel set-up was registered in brief 18a as a workaround for `UseKestrel(0)`, then retired in the same brief: `UseKestrel(int port)` on a `WithWebHostBuilder`-derived factory never delivers its port to the host (Kestrel falls back to localhost:5000), and on the root factory it does not reach the derived host at all (TestServer, address `http://127.0.0.1:0`), but the code that works, the `urls` setting `http://127.0.0.1:0` plus a port-less `UseKestrel()` read back through `IServerAddressesFeature`, is the documented way to choose a URL and the pattern `ClientRequestLimitTests` already uses; no framework behaviour is compensated, so no marker. `EveryWarmupRequest_RunsInsideTheCroftWarmupActivity` (Web and API) fails on port 0 or a refused request if the set-up breaks.
 - W-066: the URL-wait hang capture (`AdminTests.WaitForUrlCapturingAsync` and its in-flight request tracking, a diagnostic for a rare 15 s hang in `WaitForURLAsync`) was retired in brief 17a: the hang was Playwright .NET's `WaitForURLAsync` missing a navigation between its URL check and its event subscription (see W-105), and the three waits are `Expect(Page).ToHaveURLAsync` now.
 - W-005: the MudBlazor dark-palette append on static pages (the palette variables stayed light there) was removed when brief 09i took MudBlazor off the reading pages; `Theme/MudDarkPaletteCss.cs` is deleted and `Branding.ThemeHash` is retired.

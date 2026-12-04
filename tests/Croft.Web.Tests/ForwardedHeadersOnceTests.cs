@@ -1,7 +1,4 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
-using Croft.Shared.Contracts;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -29,16 +26,14 @@ public class ForwardedHeadersOnceTests
         var api = new RecordingHandler();
         using var factory = CreateFactory(api);
         using var client = factory.CreateClient();
-        var body = JsonSerializer.Serialize(new PageViewRequest(Guid.NewGuid(), null), JsonSerializerOptions.Web);
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/analytics/pageview")
-        {
-            Content = new StringContent(body, Encoding.UTF8, "text/plain")
-        };
+        // The media proxy forwards the visitor's address through the same ForwardVisitor as the
+        // page-view forward; the stub knows no media, so the proxy passes on the API's 404.
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/media/{Guid.NewGuid()}");
         request.Headers.Add("X-Forwarded-For", Forged);
 
         using var response = await client.SendAsync(request);
 
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         api.VisitorAddresses.Should().ContainSingle().Which.Should().Be("7.7.7.7",
             "the address the proxy appended is the client; the entry before it is client-written");
     }
@@ -109,14 +104,10 @@ public class ForwardedHeadersOnceTests
         var api = new RecordingHandler();
         using var factory = CreateFactory(api, peer, networks is null ? [] : [("ForwardedHeaders:KnownNetworks:0", networks)]);
         using var client = factory.CreateClient();
-        var body = JsonSerializer.Serialize(new PageViewRequest(Guid.NewGuid(), null), JsonSerializerOptions.Web);
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/analytics/pageview")
-        {
-            Content = new StringContent(body, Encoding.UTF8, "text/plain")
-        };
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/media/{Guid.NewGuid()}");
         request.Headers.Add("X-Forwarded-For", forwardedFor);
         using var response = await client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, "the stub knows no media, so the proxy passes on the API's 404");
         return api.VisitorAddresses.Single();
     }
 

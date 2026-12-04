@@ -43,7 +43,7 @@ public class AnalyticsService(BlogDbContext db, IConfiguration configuration, Ti
             return;
 
         // The columns are bounded since brief 17c (varchar 2048 / 512). The cut stays as the first line of
-        // defence, so that a beacon from an anonymous client never fails on length.
+        // defence, so that a page view forwarded for an anonymous reader never fails on length.
         userAgent = Truncate(userAgent, MaxUserAgentLength);
         referrer = Truncate(referrer, MaxReferrerLength);
 

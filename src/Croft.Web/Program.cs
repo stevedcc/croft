@@ -1,15 +1,12 @@
 using System.Buffers;
 using System.Data.Common;
 using System.Security.Claims;
-using System.Text.Json;
 using Croft.Shared;
-using Croft.Shared.Contracts;
 using Croft.Shared.Telemetry;
 using Croft.Shared.Warmup;
 using Croft.Web;
 using Croft.Web.Analytics;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Croft.Web.Authentication;
 using Croft.Web.Caching;
@@ -272,9 +269,6 @@ builder.Services.Configure<CspOptions>(builder.Configuration.GetSection(CspOptio
 // (absolute, with the site's origin) per kind of document, plus the hash of the theme bootstrap
 // script in App.razor's head, which must run before first paint and so stays inline (its text
 // and the hash share one source: ThemeBootstrapScript); see ScriptSourcesCspContributor.
-// Analytics adds nothing: the pageview beacon posts to
-// /api/analytics/pageview on this same origin, so connect-src 'self' already covers it and
-// no contributor is registered for it.
 builder.Services.AddSingleton<IDocumentCspContributor, ScriptSourcesCspContributor>();
 builder.Services.AddSingleton<IDocumentCspContributor, TrustedTypesCspContributor>();
 
@@ -603,89 +597,6 @@ app.MapGet("/social/avatar/{hash}.webp", async (
 })
     .WithMetadata(MediaDocumentMetadata.Instance)
     .CacheOutput(MediaCachePolicy.PolicyName);
-
-const int MaxBeaconBytes = 4096;
-
-app.MapPost("/api/analytics/pageview", async (
-    HttpContext context,
-    IHttpClientFactory httpClientFactory,
-    IConfiguration configuration,
-    CancellationToken ct) =>
-{
-    // Analytics must never break pages: record nothing here, just forward the beacon and
-    // answer 204 whatever the API says.
-    if (context.User.Identity?.IsAuthenticated == true &&
-        (context.User.IsInRole("Admin") || context.User.IsInRole("Editor")))
-    {
-        // Staff previewing their own posts must not inflate the counts.
-        return Results.NoContent();
-    }
-
-    // The beacon is a page id and a referrer: 4 KiB is generous. Kestrel is told (it refuses a
-    // declared or chunked body past the limit with 413 as the body is read), and the body is
-    // read here under the same bound, so the limit holds on any server.
-    if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-    {
-        limit.MaxRequestBodySize = MaxBeaconBytes;
-    }
-
-    byte[] body;
-    try
-    {
-        body = await ReadAtMostAsync(context.Request.Body, MaxBeaconBytes, ct);
-    }
-    catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
-    {
-        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-    }
-
-    if (body.Length > MaxBeaconBytes)
-    {
-        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-    }
-
-    PageViewRequest? beacon = null;
-    try
-    {
-        // WORKAROUND(W-044, Browsers): navigator.sendBeacon posts JSON as text/plain, so the body is parsed directly
-        // sendBeacon sends the JSON payload as text/plain, so parse the body directly
-        // instead of going through content-type-checked request JSON extensions.
-        beacon = JsonSerializer.Deserialize<PageViewRequest>(body, JsonSerializerOptions.Web);
-        // END WORKAROUND(W-044)
-    }
-    catch (JsonException)
-    {
-        // Malformed beacon: nothing to record.
-    }
-
-    if (beacon is not null)
-    {
-        try
-        {
-            var client = httpClientFactory.CreateClient("BlogApi");
-            using var forward = new HttpRequestMessage(HttpMethod.Post, "/api/analytics/pageview")
-            {
-                Content = JsonContent.Create(beacon)
-            };
-
-            ApiImageProxy.ForwardVisitor(forward, context, configuration);
-
-            var userAgent = context.Request.Headers.UserAgent.ToString();
-            if (!string.IsNullOrEmpty(userAgent))
-            {
-                forward.Headers.TryAddWithoutValidation("User-Agent", userAgent);
-            }
-
-            await client.SendAsync(forward, ct);
-        }
-        catch (Exception)
-        {
-            // Analytics must never break pages.
-        }
-    }
-
-    return Results.NoContent();
-});
 
 // Browsers post policy violations to the path the CSP's report-uri and report-to name. The
 // endpoint lives outside the Blazor router, stays anonymous (it is a receiver, not a surface)
@@ -1078,22 +989,6 @@ app.MapRazorComponents<App>()
 // END WORKAROUND(W-026)
 
 app.Run();
-
-// Reads the body up to limit + 1 bytes: a result longer than limit means the body is over it.
-static async Task<byte[]> ReadAtMostAsync(Stream body, int limit, CancellationToken ct)
-{
-    var buffer = new byte[limit + 1];
-    var total = 0;
-    while (total < buffer.Length)
-    {
-        var read = await body.ReadAsync(buffer.AsMemory(total), ct);
-        if (read == 0)
-            break;
-        total += read;
-    }
-
-    return buffer[..total];
-}
 
 // Static files are identified by the endpoint that serves them (MapStaticAssets), not by a file
 // extension: theme.css, robots.txt and the feed are generated endpoints and must not slip
