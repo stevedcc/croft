@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -171,6 +172,9 @@ public class TokenStoreProtectionTests(PostgresDatabaseFixture fixture) : IClass
         {
             builder.UseSetting("ApiBaseUrl", "http://blog-api.blog.svc.cluster.local/");
             builder.UseSetting("ConnectionStrings:WebDb", fixture.ConnectionString);
+            // The host's store must read on the same fixed clock that NewContext signs in on: on
+            // the real clock, a session created at Now expired 30 days later (2026-11-19).
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now)));
             foreach (var (key, value) in settings)
             {
                 builder.UseSetting(key, value);
