@@ -7,6 +7,7 @@ using Croft.Shared.Contracts;
 using Croft.Shared.Telemetry;
 using Croft.Shared.Warmup;
 using Croft.Web;
+using Croft.Web.Analytics;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -335,6 +336,8 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddSingleton<CircuitCounter>();
 builder.Services.AddScoped<CircuitHandler, CircuitCountingHandler>();
 builder.Services.AddSingleton(_ => CircuitSettings.Read(builder.Configuration));
+// Croft:Web:PageViews: the operator's extra user-agent tokens, bound once at startup.
+builder.Services.AddSingleton(PageViewOptions.Read(builder.Configuration));
 builder.Services.AddSingleton(_ => AuthSettings.Read(builder.Configuration));
 // The cookie lasts as long as the session behind it (Auth:SessionLifetime, sliding): the session store is the
 // real limit, so a shorter cookie would sign a member of staff out of a session that is still valid.
