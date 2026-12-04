@@ -392,8 +392,8 @@ ready**: it sends its own public read requests to itself over loopback, once eac
 (the Web its page types: the home page, the sitemap, a post and its image, a static page, a category,
 a tag, `/categories`, a search and the feed; the API the same query shapes the Web asks it for), then
 opens the readiness gate. Every API pod warms itself, because the Web's warm-up reaches only the API
-pods the Service happens to pick. The requests are plain anonymous GETs, so they are never counted as
-page views (only the browser's beacon counts), and they hold one request slot at a time, so the
+pods the Service happens to pick. The requests are plain anonymous GETs that send no browser user
+agent, so they are never counted as page views, and they hold one request slot at a time, so the
 concurrency limits need no exemption. All of a warm-up's requests run inside one trace named
 `croft.warmup` when telemetry is on.
 

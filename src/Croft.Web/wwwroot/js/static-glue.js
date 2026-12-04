@@ -40,7 +40,6 @@ async function boot() {
         shell.restoreSavedState();
         showThemeMode(shell.currentMode());
         // END WORKAROUND(W-004)
-        recordPostView();
 
         // WORKAROUND(W-085, Blazor): enhanced navigation disposes no component, so the previous post's scroll listeners stay until torn down here, before anything of the new page can fail
         window.blogPost?.teardownPost();
@@ -64,16 +63,6 @@ async function boot() {
         console.error("static-glue: starting the page's scripts failed", error);
     } finally {
         root.dataset.interactive = "on";
-    }
-}
-
-// The page-view beacon: Post.razor renders the post's id as data-post-id on its layout, and each
-// boot is one view — the first load or one enhanced navigation — so a post page sends exactly one
-// beacon per view and every other page none.
-function recordPostView() {
-    const postId = document.querySelector("[data-post-id]")?.dataset.postId;
-    if (postId) {
-        window.blogAnalytics?.recordPageView(postId);
     }
 }
 

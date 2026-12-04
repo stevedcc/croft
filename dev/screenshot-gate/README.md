@@ -17,7 +17,7 @@ banner file. There is no run-keyed text (the suite's ScreenshotTests fixtures ca
 by design and are not comparable across runs) and no clock text — the draft's "Saved hh:mm"
 label only appears after an in-session save, so the editor is captured on load. The admin
 surfaces capture before any public post page is visited, so the posts grid's Views column
-reads 0 no matter how beacons behave. Animations are disabled in the screenshot options.
+reads 0 regardless of view counting. Animations are disabled in the screenshot options.
 
 ## The flow (per side of the comparison)
 

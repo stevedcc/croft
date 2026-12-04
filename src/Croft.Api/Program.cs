@@ -171,7 +171,7 @@ builder.Services.AddRateLimiter(options =>
     // The global limiter chained with a per-client one and a separate partition for /api/media
     // (see RequestLimits). The API's caller is the Web pod, so a client is the visitor address
     // Web forwards in X-Visitor-IP, honoured only beside the analytics ingest key (the pairing the
-    // page-view beacon already uses). A request with no trusted visitor address (Web's own page
+    // page-view forward already uses). A request with no trusted visitor address (Web's own page
     // reads) has no client to count against: the Web pod is not a client, and its pages are
     // limited per visitor there.
     options.GlobalLimiter = RequestLimits.CreateLimiter(

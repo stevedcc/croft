@@ -284,16 +284,14 @@ public class AdminTests : WebTest
     {
         var (slug, postId) = await CreatePublishedPostAsync();
 
-        await using (var anonContext = await Browser.NewContextAsync())
+        await using (var reader = await NewReaderContextAsync())
         {
-            var anonPage = await anonContext.NewPageAsync();
-            await VisitPostCountingBeaconsAsync(anonPage, $"{BaseUrl}/post/{slug}", visits: 1);
+            var readerPage = await reader.NewPageAsync();
+            await readerPage.GotoAsync($"{BaseUrl}/post/{slug}");
         }
 
-        await Page.GotoAsync($"{BaseUrl}/admin/posts/{postId}/analytics");
+        await AssertTotalViewsEventuallyAsync(postId, 1);
         await WaitForInteractiveAsync(Page);
-
-        await Expect(Page.GetByText("Total views: 1", new PageGetByTextOptions { Exact = true })).ToBeVisibleAsync();
 
         // Rule 7 outcome: the chart draws the daily series as a real line, not just a container.
         var line = Page.Locator(".mud-chart-serie.mud-chart-line");
@@ -686,7 +684,7 @@ public class AdminTests : WebTest
         return string.Empty;
     }
 
-    /// <summary>AnalyticsViewCountTests's fixture pattern: a post of its own, created via the admin UI.</summary>
+    /// <summary>ServerPageViewE2ETests's fixture pattern: a post of its own, created via the admin UI.</summary>
     private async Task<(string Slug, Guid PostId)> CreatePublishedPostAsync()
     {
         await LoginAsync("admin@example.com", "password");
@@ -695,24 +693,6 @@ public class AdminTests : WebTest
 
         var postId = PostIdFromEditorUrl();
         return (await SlugForPostAsync(postId), postId);
-    }
-
-    /// <summary>AnalyticsViewCountTests's beacon helper pattern: every visit is counted once.</summary>
-    private static async Task VisitPostCountingBeaconsAsync(IPage page, string url, int visits)
-    {
-        for (var visit = 0; visit < visits; visit++)
-        {
-            var beacon = page.WaitForResponseAsync(r =>
-                r.Url.EndsWith("/api/analytics/pageview") && r.Request.Method == "POST");
-
-            if (visit == 0)
-                await page.GotoAsync(url);
-            else
-                await page.ReloadAsync();
-
-            var response = await beacon;
-            Assert.That(response.Status, Is.EqualTo(204), "View beacon was not accepted by the Web app.");
-        }
     }
 
     /// <summary>The icon's SVG path data in render order, e.g. from a sidebar <c>.category-icon</c>.</summary>

@@ -332,7 +332,7 @@ table. What it means here:
   SSR**: no Blazor circuit, no WebSocket, no `[PersistentState]` (there is no handoff to restore),
   no `OnAfterRenderAsync`, no event handlers. They load their data once in
   `OnParametersSetAsync`. Links between them use Blazor's enhanced navigation. Their JavaScript
-  (shell, theme switch, scroll spy, contents panel, highlighting, the page-view beacon) is started
+  (shell, theme switch, scroll spy, contents panel, highlighting) is started
   by `wwwroot/js/static-glue.js` on load and after every `enhancedload`; the search is a plain GET
   form. A new reading page follows the same rules; a page that needs an event handler or component
   state is interactive, not a reading page.

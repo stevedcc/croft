@@ -38,7 +38,7 @@ three of them shut:
   failing statement's text in the server log (the error itself is still logged).
 
 Generate the analytics ingest key **once** and use the same value in both secrets — the Web app
-sends it with every page-view beacon and the API only counts beacons that carry it:
+sends it with every page view it forwards and the API only counts page views that carry it:
 
 ```bash
 ANALYTICS_INGEST_KEY="$(openssl rand -base64 32)"
