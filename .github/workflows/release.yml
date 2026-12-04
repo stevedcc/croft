@@ -265,7 +265,9 @@ jobs:
           IFS=$'\t' read -r image version digest < "digest/$APP.tsv"
           ref="$image@$digest"
           docker pull --quiet --platform "linux/$ARCH" "$ref"
-          actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")
+          # --platform: with the containerd image store (Docker 29 on ubuntu-26.04), a plain inspect of
+          # a multi-platform ref reads the index, which has no Os/Architecture, and prints "/".
+          actual=$(docker image inspect --platform "linux/$ARCH" --format '{{.Os}}/{{.Architecture}}' "$ref")
           echo "Pulled $ref as $actual"
           if [[ "$actual" != "linux/$ARCH" ]]; then
             echo "::error::expected linux/$ARCH, got $actual"
