@@ -1,35 +1,45 @@
 # Brief 20a: page views are counted on the server when a post page is served (issue #130)
 
-Read AGENTS.md first and follow it. One commit per item, TDD, break-it-once where named. No pushes
-except your branch `brief/20a` to `origin` and ONE draft PR. Every suite goes through
-`dev/with-suite-lock.sh`. This brief changes `src/Croft.Web` and what the browser loads, so the E2E
-suite runs at the end (`dev/run-e2e.sh`, all three passes, default instances unless the controller
-gives you others).
+Read AGENTS.md first and follow it. One commit per item, TDD, break-it-once where named. **Commit
+locally only.** Don't push, don't open a PR, don't dispatch anything: the controller does that from
+your report. Every suite goes through `dev/with-suite-lock.sh`.
 
-This brief adds **no migration** and changes **nothing in `src/Croft.Api`** (the API endpoint stays
-exactly as it is; see "Rolling deploy" below). CSP impact: none. The policy is unchanged. Every
-document loads one script fewer (`js/analytics.js`), and `connect-src 'self'` stays because
-enhanced navigation still fetches pages.
+**Cadence** (AGENTS.md "Test cadence"):
+- Run the API and Web suites once per item, after the item's last change.
+- Run `dev/run-e2e.sh` (all three passes, default instances unless the controller gives you
+  others) after Item 2 and after Item 3, the two items that change what the browser sees.
+- Item 3 removes the beacon and moves every test that depended on it **in one commit**, so each
+  commit leaves the suites green.
+
+**No migration.** **No behaviour change in `src/Croft.Api`**: the endpoint, the dedupe, the hash,
+the columns and the retention stay as they are (see "Rolling deploy"). The only `src/Croft.Api`
+edits allowed are the three stale comments and descriptions named in Item 4. One new **test** goes
+into `tests/Croft.Api.Tests` (Item 2).
+
+**CSP impact: none.** The policy is unchanged. Every document loads one script fewer
+(`js/analytics.js`), and `connect-src 'self'` stays (`CspMiddleware.cs:317`) because enhanced
+navigation still fetches pages. Nothing in this brief may loosen the CSP. If you find you need to,
+stop and report: that needs an owner decision.
 
 ## What is wrong now
 
 `PageViews` has had no new rows since 2026-11-14 (issue #130). The pipeline works when a browser
 sends the beacon (checked by hand on 2026-11-21). The cause was confirmed on 2026-12-04: EasyPrivacy
 (on by default in uBlock Origin, AdGuard and Brave Shields) has the generic rule
-`/analytics/pageview` (line 328 of `https://easylist.to/easylist/easyprivacy.txt`). That rule
-matches the beacon, so readers with a content blocker send nothing. Croft's readers come from
-Mastodon, Bluesky and #infosec, and most of them run a blocker.
+`/analytics/pageview` (line 328 of `https://easylist.to/easylist/easyprivacy.txt`, confirmed again
+by both reviewers). That rule matches the beacon, so readers with a content blocker send nothing.
+Croft's readers come from Mastodon, Bluesky and #infosec, and most of them run a blocker.
 
 How a view is counted today:
 
 1. `Post.razor:45` renders `data-post-id="@_post.Id"` on `.post-layout`.
 2. `wwwroot/js/static-glue.js:43` calls `recordPostView()` (`:70-78`) on every boot (the first load
    or an enhanced navigation). It reads `data-post-id` and calls
-   `window.blogAnalytics.recordPageView`.
+   `window.blogAnalytics?.recordPageView`.
 3. `wwwroot/js/analytics.js` (loaded on **every** document, `App.razor:77`) posts
    `{postId, referrer: document.referrer}` with `navigator.sendBeacon` as `text/plain`. That is the
    reason for W-044 (`docs/workarounds.md:397`).
-4. The Web endpoint `POST /api/analytics/pageview` (`Program.cs:595-679`):
+4. The Web endpoint `POST /api/analytics/pageview` (`Program.cs:595-676`):
    - drops staff (Admin or Editor) at `:603-610`;
    - reads at most 4 KiB (`MaxBeaconBytes`, `ReadAtMostAsync` at `:1071`) and parses the raw body
      (W-044);
@@ -40,9 +50,9 @@ How a view is counted today:
    - answers 204 whatever happens, and **swallows every failure without a log line** (`:669-673`).
 5. The client address: `UseForwardedHeaders` (`Program.cs:494-497`, options at `:93-114`) trusts
    `X-Forwarded-For` only from `ForwardedHeaders:KnownNetworks`, one hop. The k8s base sets
-   `10.42.0.0/16` (`k8s/configmap.yaml:73`), Traefik's pod network (HAProxy → Traefik → Web, see
-   `k8s/README.md` "Client addresses"). After that middleware, `Connection.RemoteIpAddress` is the
-   reader.
+   `10.42.0.0/16` (`k8s/configmap.yaml:73`), Traefik's pod network. The documented chain is a
+   layer-4 balancer speaking PROXY protocol to Traefik, which writes `X-Forwarded-For`
+   (`k8s/README.md:296-318`). After that middleware, `Connection.RemoteIpAddress` is the reader.
 6. The API: `AnalyticsController.RecordPageView` (`AnalyticsController.cs:15-23`) honours
    `X-Visitor-IP` only beside the ingest key (`:25-37`). Then
    `AnalyticsService.RecordPageViewAsync` (`AnalyticsService.cs:33-73`) does the rest:
@@ -60,78 +70,119 @@ How a view is counted today:
    keeps anonymous `GET`/`HEAD` 200s of `/post/{slug}` and the other reading pages, for
    `Croft:Web:OutputCache:Duration` (default 1 minute). It sits at `Program.cs:558`. **A cache hit
    never runs `Post.razor`**, so the count must be taken outside the cache.
-8. `HeadRequestMiddleware` (W-101, `Program.cs:527-529`) turns a `HEAD` into a `GET` for the rest
-   of the pipeline. A check placed after it can't tell the two apart.
+8. `HeadRequestMiddleware` (W-101, `Program.cs:527-529`) sets `Request.Method = GET` for the rest of
+   the pipeline and **puts `HEAD` back in its `finally`** (`HeadRequestMiddleware.cs:22,31`).
 9. The warm-up (`WebWarmupPlan.cs:26`) GETs a post over loopback with a plain `HttpClient`, which
-   sends **no `User-Agent`**. `k8s/README.md:396` says warm-up requests are never counted "(only the
-   browser's beacon counts)".
+   sends **no `User-Agent`**. `k8s/README.md:396` and `WebWarmupPlanTests.cs:76` say warm-up
+   requests are never counted "(only the browser's beacon counts)".
 
-## The design (owner decision 2026-12-04: count on the server, no JavaScript; never rename to get past blockers)
+## The design (owner decisions 2026-12-04: count on the server, no JavaScript; never rename to get past blockers; DNT and `Sec-GPC` are not honoured)
 
 **Where.** A new middleware, `Croft.Web.Analytics.PageViewCountingMiddleware`, registered with
 `app.UseMiddleware<PageViewCountingMiddleware>()` **directly before the W-101 block**
-(`Program.cs:527`). That puts it after the exception handler and outside `HeadRequestMiddleware`,
-so it sees the real method. It is also outside the output cache, so cache hits pass through it. It
-calls `await next(context)` and decides **afterwards**. By then routing, authentication and the
-page (or the cache) have run, and `context.User` and the status code are final. It never throws
-into the pipeline. An exception from `next` propagates untouched and nothing is counted.
+(`Program.cs:527`). That places it:
+- after the exception handler (`:511-525`), so an exception from `next` propagates into the handler
+  and nothing is counted. The middleware never catches it;
+- outside `HeadRequestMiddleware`, so it sees the real method before and after `next`;
+- outside the output cache, so cache hits pass through it.
+
+It calls `await next(context)` and decides **afterwards**. By then routing, authentication and the
+page (or the cache) have run, and `context.User` and the status code are final.
 
 **How it knows the post, also on a cache hit.** `Post.razor` sets the response header
-`Croft-Post-Id: <post id, "D" format>`, through `[CascadingParameter] HttpContext?` (the precedent is
-`MastodonReply.razor:43,77`). It sets the header only after the null/`PostKind.Page` check
-(`Post.razor:82-95`), so a 404 never carries it. The output cache stores and replays response headers:
+`Croft-Post-Id: <post id, "D" format>` through `[CascadingParameter] HttpContext?`. The precedent for
+a reading page writing to `HttpContext.Response` is `MastodonReply.razor:43,77`, which sets a status
+code. The constraints:
+- **When.** Set it in `OnParametersSetAsync`, after the null/`PostKind.Page` check
+  (`Post.razor:82-95`), so a 404 never carries it.
+- **Why that is early enough.** The output cache snapshots the headers at the **first body write**
+  (`OutputCacheStream` start callback → `FinalizeCacheHeaders`). Non-streaming static SSR awaits the
+  page's tasks before it writes (`RazorComponentEndpointInvoker`).
+- **Comment.** Put one in `Post.razor`: adding `[StreamRendering]`, or a flush before this point,
+  would break counting of cache hits (Item 2 test 2 would catch it).
+
+The output cache stores and replays the header:
 - `OutputCacheEntry.CopyHeadersFrom` keeps every header except `Request-Id`, `Content-Length` and
-  `Age` (`OutputCacheEntryFormatter.IgnoredHeaders`, aspnetcore `main` at 4ab0162);
-- `OutputCacheMiddleware.TryServeCachedResponseAsync` replays them with `CopyHeadersTo`.
+  `Age` (`OutputCacheEntryFormatter.IgnoredHeaders`; aspnetcore `release/11.0`, same as `main` at
+  4ab0162);
+- `OutputCacheMiddleware.TryServeCachedResponseAsync` replays them with `CopyHeadersTo` and then
+  sets `Age`. So `Age` marks a hit, and a hit carries `Croft-Post-Id`.
 
-So a hit carries the same header. The header is left on the response. It is not secret: the post id
-is public, and the API returns it on `GET /api/posts/{slug}`. Put the name in one constant,
-`PageViewHeader.Name`, used by the page and the middleware. W-098 shows that the cache's serializer
-rewrites *known* header values. A GUID is not one of them, and the cache-hit test below pins that.
-Don't use the route slug instead: that would need an API contract change (see "Rolling deploy").
+Further rules:
+- **Left visible.** The header stays on the response. The post id is public (the API returns it on
+  `GET /api/posts/{slug}`).
+- **One constant.** The name lives in `PageViewHeader.Name`, used by the page and the middleware.
+- **W-098 doesn't apply.** W-098 shows the cache's serializer rewrites *known* header values. A
+  GUID is not one of them, and Item 2 test 2 pins that.
+- **No slug lookup.** Don't use the route slug instead: that would need an API contract change.
 
-**Counted** only when all of these hold:
+**Counted** only when every check passes. The checks run in this order, and the first one that
+fails decides the `skipped` reason, so an admin on a bot UA is `staff`:
 
-| Check | Rule |
-|---|---|
-| Method | the original request method is `GET` (read it on entry, before `next`) |
-| Status | `context.Response.StatusCode == 200` after `next` |
-| Post | the `Croft-Post-Id` response header parses as a `Guid` |
-| Staff | the user is not signed in as Admin or Editor (today's baseline, `Program.cs:603-610`). A signed-in user with no role counts, as today |
-| Prefetch | none of these: `Sec-Purpose` containing `prefetch` (covers `prefetch;prerender`), `Purpose: prefetch`, `X-Purpose: preview`, `X-Moz: prefetch` (all compared case-insensitively) |
-| Agent | `ReaderAgent.IsReader(userAgent)` (below) |
+| # | Check | Rule | On failure |
+|---|---|---|---|
+| 1 | Method | `context.Request.Method` read **on entry** is `GET` | not counted, no metric |
+| 2 | Status | `context.Response.StatusCode == 200` after `next` | not counted, no metric |
+| 3 | Post | the `Croft-Post-Id` response header parses as a `Guid` | not counted, no metric |
+| 4 | Staff | the user is not in role Admin or Editor (today's baseline, `Program.cs:603-610`). A signed-in user with no role counts, as today | `skipped{reason=staff}` |
+| 5 | Prefetch | no request header from this list contains its token: `Sec-Purpose` ∋ `prefetch` (covers `prefetch;prerender`), `Purpose` ∋ `prefetch`, `X-Purpose` ∋ `preview`, `X-Moz` ∋ `prefetch` or `prerender`. All are `OrdinalIgnoreCase` "contains" matches, never equality | `skipped{reason=prefetch}` |
+| 6 | Agent | `ReaderAgent.IsReader(userAgent, options.ExcludedAgentTokens)` (below) | `skipped{reason=user_agent}` |
 
 - **304s are not counted.** Reading pages send no `ETag` or `Last-Modified`, so browsers never
-  revalidate them. Confirm this with `curl -sI` against a post on the E2E stack and paste the headers
-  into the Item 2 commit. If either header is there, stop and report.
+  revalidate them, and a 304 replays only `HeadersToIncludeIn304`. Confirm with `curl -sI` against
+  a post on the E2E stack and paste the headers into the Item 2 commit. If either validator is
+  there, stop and report.
 - **Enhanced navigation counts.** Blazor's fetch between reading pages (`Accept: text/html;
-  blazor-enhanced-nav=on`) is a real view, and the beacon counted it too. Its `Referer` is the
-  previous Croft page, where the beacon sent the stale `document.referrer`. That is more accurate,
-  and it is the same kind of data.
+  blazor-enhanced-nav=on`) is a real view, and the beacon counted it too.
 - **Prerender undercounts.** A prerendered page that the reader later opens is not counted. Croft
-  emits no Speculation Rules (no `speculationrules` in `src/`), so this happens only for browser-initiated
-  prerenders. The brief that adopts Speculation Rules must revisit this. Say so in a comment.
-- **DNT and `Sec-GPC` are not honoured.** The data stored is exactly what the beacon stored, and the
-  beacon never honoured them either. What is kept:
-  - the day-salted HMAC of the address (never the address; rows can't be linked across days);
-  - the UA, the referrer and the time;
-  - first-party only, never shared or sold, deleted after `Croft:Analytics:RetentionDays` (90).
+  emits no Speculation Rules (no `speculationrules` in `src/`). Say so in a comment, and note that
+  the brief that adopts Speculation Rules must revisit it. Record in the Item 2 commit which
+  `Sec-Purpose` value Chrome sends for `<link rel=prefetch>`, with your source. Croft emits none,
+  so this is a record, not a gate.
+- **DNT and `Sec-GPC` are not honoured** (owner decision 2026-12-04). The privacy text says so
+  (Item 4).
+- **Client address.**
+  - If `Connection.RemoteIpAddress` is null, the hit carries no visitor address and the API falls
+    back to its socket peer, the Web pod, as today. Say so in the doc comment.
+  - The middleware's doc comment also notes that per-reader counting depends on the documented
+    layer-4/PROXY chain. A layer-7 balancer that appends its own address would collapse the counts
+    to one per post per day.
 
-  GPC is a do-not-sell/share signal and none of that happens. DNT has no defined meaning.
+**Referrer.** It comes from the request's `Referer` header (null when absent), with one tightening:
+a referrer on the **site's own origin** (scheme, host and port equal to `Blog:BaseUrl`'s) is cut to
+scheme, host and path, with no query and no fragment. Enhanced navigation now sends the previous
+Croft page as the referrer, and that may be `/search?q=…`. A search term is not something per-post
+counting needs. Cross-origin referrers arrive as an origin only, under the site's
+`Referrer-Policy: strict-origin-when-cross-origin` (`SecurityHeadersMiddleware.cs:42`) and the
+referring site's own policy. They are kept as sent.
 
-**`ReaderAgent.IsReader(string? userAgent)`**, an allow-list of browser-shaped agents minus a short
-deny list. A pure allow-list can't work here: Googlebot Smartphone, Applebot and iMessage's preview
-copy a real Chrome or Safari string and append their own token. A UA counts when:
-1. it starts with `Mozilla/5.0 (` (ordinal), **and**
-2. it contains `AppleWebKit/` or `Gecko/` (ordinal; Chrome, Edge and Safari have the first, Firefox
-   the second), **and**
-3. it contains none of these, case-insensitively: `bot`, `crawl`, `spider`, `compatible;`,
-   `headless`, `lighthouse`, or any operator token from `Croft:Web:PageViews:ExcludedAgentTokens`
-   (a string array, empty by default). The operator's tokens add to the built-in ones and never
-   replace them.
+**`ReaderAgent.IsReader(string? userAgent, IReadOnlyList<string> extraTokens)`**, an allow-list of
+browser-shaped agents minus a short deny list. A pure allow-list can't work: Googlebot Smartphone,
+Applebot and the composite iMessage string copy a real Chrome or Safari string and append their own
+token.
 
-A null, empty or whitespace UA is not a reader, which covers the warm-up. Known cost: a phone whose
-model name contains "bot" (Cubot) is not counted. Put that in the doc comment.
+The tokens come from a `PageViewOptions` record bound once at startup from the section
+`Croft:Web:PageViews`, holding `ExcludedAgentTokens` (string array, default empty). Entries are
+trimmed, blank ones are dropped, and an operator's tokens add to the built-in ones and never replace
+them. The middleware passes `options.ExcludedAgentTokens`.
+
+A UA counts when:
+1. it starts with `Mozilla/5.0 (` (`Ordinal`), **and**
+2. it contains `AppleWebKit/` or `Gecko/` (`Ordinal`; Chrome, Edge and Safari have the first,
+   Firefox the second), **and**
+3. it contains none of these (`OrdinalIgnoreCase`): `bot`, `crawl`, `spider`, `compatible;`,
+   `headless`, `lighthouse`, `preview`, or any operator token.
+
+A null, empty or whitespace UA is not a reader, which covers the warm-up.
+
+Known limits, for the doc comment:
+- **Browsers dropped:** phones whose model name contains "bot" (Cubot, Fossibot), IE11
+  (`like Gecko` with no slash), Pale Moon (`Goanna/`), Opera Mini's `Opera/9.80 … Presto/`, and text
+  browsers (Lynx, w3m).
+- **Fetchers counted:** any that sends a stock browser string with no token, which the user agent
+  alone cannot exclude. That includes new headless Chrome with a stock UA, Playwright with
+  `channel: "chromium"`, scanners that impersonate browsers, and on-device link previews (Signal,
+  current iMessage builds) that may use the platform's plain browser string.
 
 Test data. Use these verbatim and cite the source in a comment beside each.
 
@@ -140,289 +191,488 @@ Counted:
 - Chrome: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`
 - Edge: the Chrome string + ` Edg/131.0.0.0`
 - Android Chrome: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36`
+- Samsung Internet: `Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36`
 - iPhone Safari: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1`
+- Firefox on iOS: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15`
 
-Not counted (each fails a numbered rule above):
+Not counted (the numbers are the rules each one fails):
 - Mastodon's link-preview fetcher (`FetchLinkCardService`: `"#{Mastodon::Version.user_agent} Bot"`,
-  with `user_agent` = `Mastodon/<v> (http.rb/<v>; +https://<domain>/)`):
-  `Mastodon/4.3.2 (http.rb/5.2.0; +https://mastodon.social/) Bot` (1)
+  with `user_agent` = `Mastodon/<v> (http.rb/<v>; +https://<domain>/)`; both reviewers confirmed it
+  on `main`): `Mastodon/4.3.2 (http.rb/5.2.0; +https://mastodon.social/) Bot` (1)
 - Bluesky Cardy B (bluesky-social/social-app#6521, "keep stable a long time"):
   `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app) Chrome/W.X.Y.Z Safari/537.36`
   (1, 3)
-- Slack: `Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)` (1)
+- Slack (`api.slack.com/robots`): `Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)` (1)
 - Discord: `Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)` (2, 3)
 - X: `Twitterbot/1.0` (1)
 - Facebook: `facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)` (1)
+- Telegram: `TelegramBot (like TwitterBot)` (1)
+- WhatsApp: `WhatsApp/2.23.20.0` (1)
+- LinkedIn: `LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)` (1)
 - Googlebot desktop: `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/131.0.6778.204 Safari/537.36` (1, 3)
-- Googlebot Smartphone: `Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.204 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)` (3)
+- Googlebot Smartphone: `Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.204 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)`
+  (3, through both `compatible;` and `bot`)
 - bingbot: `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/131.0.0.0 Safari/537.36` (1, 3)
-- Applebot: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)` (3)
-- iMessage preview: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0` (3)
+- BingPreview: `Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/534+ (KHTML, like Gecko) BingPreview/1.0b` (3, `preview`)
+- Applebot: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)` (3, `bot` only)
+- The composite iMessage-preview string, as widely reported: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0` (3, `bot` only)
 - Headless Chromium: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36` (3)
 - PageSpeed: the Android Chrome string + ` Chrome-Lighthouse` (3)
-- Tools: `curl/8.11.1`, `python-requests/2.32.3` (1)
+- Tools: `curl/8.11.1`, `python-requests/2.32.3`, `k6/0.55.0 (https://k6.io/)` (1)
 - No agent: `null`, `""`, `"   "`
 
-Before you rely on the Mastodon, Slack, Discord and Twitterbot strings, check them against a
-current source (the projects' docs or code). Write in the Item 1 commit which you checked and
-where. If a real string fails the rule the other way (a fetcher counted, or a browser dropped),
-stop and report. Don't bend the rule silently.
+**Before you rely on the strings**, check these against a current source (the project's docs or
+code): Discord, Twitterbot, Telegram, WhatsApp, LinkedIn, Applebot, Googlebot (both), and
+iMessage/Signal (what they send today, if anything). Mastodon, Slack and Cardy B were checked in
+review. Write in the Item 1 commit which you checked and where.
+- A current string that still fails the rules the expected way: update the row and go on.
+- A current fetcher that the rules would **count** (for example, iMessage now sends a plain Safari
+  string): don't add a token for it. It falls under the token-less limit above, so record it in the
+  doc comment and the commit.
+- A current real **browser** string that the rules would drop: stop and report.
 
-**Off the request path.** On a counted request the middleware writes a
-`PageViewHit(Guid PostId, string? VisitorIp, string? UserAgent, string? Referrer)` into a singleton
-`PageViewQueue`. Every field is captured from the `HttpContext` at that moment: the IP from
-`Connection.RemoteIpAddress`, the referrer from the `Referer` header (null when absent), the UA as
-sent.
-- The queue: `Channel.CreateBounded<PageViewHit>(new BoundedChannelOptions(1024) { SingleReader =
-  true, FullMode = BoundedChannelFullMode.Wait })`, written **only** with `TryWrite`. Never use
-  `WriteAsync`: the response must not wait.
-- `TryWrite` returning false means the view is dropped, counted as `dropped`, with no log line per
-  drop (an outage already shows up as forward failures).
-- Capacity is a `const int Capacity = 1024`, with a comment: a burst of 1024 views while the API is
-  slow, at one forward at a time.
+**Off the request path.** On a counted request the middleware hands a
+`PageViewHit(Guid PostId, string? VisitorIp, string? UserAgent, string? Referrer)` to the singleton
+`PageViewQueue.TryEnqueue`. Every field is captured from the `HttpContext` at that moment: the IP
+from `Connection.RemoteIpAddress`, the referrer as above, the UA as sent.
+- **The channel.** `PageViewQueue` wraps `Channel.CreateBounded<PageViewHit>(new
+  BoundedChannelOptions(Capacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait })`
+  and writes **only** with `TryWrite`. Never use `WriteAsync`: the response must not wait.
+- **Drops.** `TryEnqueue` itself records `forwarded{outcome=dropped}` when `TryWrite` returns
+  false, with no log line per drop.
+- **Capacity.** `public const int Capacity = 1024`, with an `internal` constructor that takes a
+  capacity for tests, and a comment: a burst of 1024 views while the API is slow, at one forward at
+  a time.
+- **Raw addresses.** They sit in memory only, for as long as a forward is pending, and are never
+  logged. Say so in the doc comment.
 
-A `PageViewForwarder : BackgroundService` reads the channel with `ReadAllAsync(stoppingToken)` and
-sends each hit, one at a time, through the `"BlogApi"` named client:
-- the request is `POST /api/analytics/pageview` with `JsonContent.Create(new PageViewRequest(hit.PostId, hit.Referrer))`
-  and the `User-Agent` set with `TryAddWithoutValidation` as today;
-- split `ApiImageProxy.ForwardVisitor` into an overload that takes `string? visitorIp`. The
-  `HttpContext` one calls it, and the forwarder uses it (no copy of the header logic);
-- a non-2xx answer or an exception (not cancellation by `stoppingToken`) counts as `failed`, logs
-  one **Warning** through a `[LoggerMessage]` method `PageViewForwardFailed` (the post id plus the
-  status code or the exception type name; **never** the IP, UA or referrer), and the loop goes on;
-- success counts as `sent`;
-- on shutdown, hits still in the queue are lost (at most 1024 views per pod stop). Say so in the doc
-  comment.
+`PageViewForwarder : BackgroundService` (logger `ILogger<PageViewForwarder>`) reads with
+`ReadAllAsync(stoppingToken)` and sends each hit, one at a time, through the `"BlogApi"` named
+client.
+- **The request.** `POST /api/analytics/pageview` with `JsonContent.Create(new
+  PageViewRequest(hit.PostId, hit.Referrer))`, and the `User-Agent` set with
+  `TryAddWithoutValidation` as today.
+- **The visitor headers.** Split `ApiImageProxy.ForwardVisitor` into an overload that takes
+  `string? visitorIp`. The `HttpContext` overload calls it, and the forwarder uses it, so the header
+  logic exists once.
+- **Failure.** A non-2xx answer, or any exception except an `OperationCanceledException` with
+  `stoppingToken` cancelled (a client timeout counts as a failure), records
+  `forwarded{outcome=failed}`, and the loop goes on.
+- **Logging, without a clock.** The **first** failure after a success, or after startup, logs one
+  Warning, `[LoggerMessage]` `PageViewForwardFailed` (EventId named, carrying the post id plus the
+  status code or `ex.GetType().Name`; never the IP, the UA, the referrer, headers or
+  `ex.ToString()`). Later failures log nothing until a forward succeeds again. That success logs one
+  Information `PageViewForwardRecovered` with the number of failures in between. So an API outage
+  is two lines, not one per view.
+- **Success** records `forwarded{outcome=sent}`.
+- **Shutdown.** Hits still queued are lost (at most 1024 per pod stop; pod stops are deploys and
+  node moves). Say so in the doc comment. There is no drain.
 
-The forwarder uses no clock. The API stamps the view with its own `TimeProvider`. If anything you
+The forwarder uses no clock: the API stamps the view with its own `TimeProvider`. If anything you
 add needs the time, inject `TimeProvider` (owner rule: tests never use the real clock; issue #133).
+At one forward at a time, throughput is roughly the API's latency inverted (about 100 per second per
+pod on the Pi nodes). Beyond that views drop and are counted. Accepted.
 
 **Metrics** (`Telemetry/WebMetrics.cs`, same shape as the others, attribute values pinned):
 - `croft.web.page_views.forwarded` (`{view}`), `outcome` = `sent` | `failed` | `dropped`;
-- `croft.web.page_views.skipped` (`{view}`), `reason` = `staff` | `user_agent` | `prefetch`.
+- `croft.web.page_views.skipped` (`{view}`), `reason` = `staff` | `prefetch` | `user_agent`.
 
-Record `skipped` only for requests that passed the method, status and post checks, so it counts
-real post views that were left out (bots seen, not every image request). The API's
+`skipped` is recorded only for requests that passed checks 1-3. The API's
 `croft.page_views.recorded` is unchanged.
 
 **Rolling deploy.** The API is untouched. The new Web posts to the same API endpoint with the same
 `PageViewRequest`, so a new Web pod works with an old API pod and the reverse, with no
 expand/contract step.
-- **Lost views.** A page served by an old Web pod sends its beacon to the Web host. When that lands
-  on a new pod, which no longer has the endpoint, the view is lost. This lasts only for the rollout
-  minutes, and tabs left open keep sending dead beacons.
-- **No double counts.** A new pod counts the page it serves, and no beacon reaches a pod that still
-  has the endpoint unless an old pod served the page (which didn't count it). Same-IP same-day dedupe
-  in the API covers any overlap.
+- **Lost views.** A page served by an old Web pod still boots `analytics.js`, which beacons once per
+  boot or enhanced navigation. When that beacon lands on a new pod, which no longer has the
+  endpoint, the view is lost.
+- **Stale tabs.** A tab still holding an old page sends such a beacon only when it boots again (an
+  enhanced navigation inside it). The new pod counts that navigation itself, so nothing is double
+  counted. A stale client is safe: `static-glue.js` calls `window.blogAnalytics?.recordPageView`
+  inside `boot()`'s try/catch.
+- **Dead beacons.** Item 3 measures what a new pod answers to `POST /api/analytics/pageview` (the
+  NotFound catch-all: a 400 or a 404 is expected).
+  - **4xx and nothing logged at Warning or above:** no tombstone.
+  - **Otherwise:** map `app.MapPost("/api/analytics/pageview", () =>
+    Results.StatusCode(StatusCodes.Status410Gone))` with a comment ("old pages' beacons during a
+    rollout; remove one release after 20a"), and keep its `SiteFilesService` reserved-path entry.
+    Add the pending removal to the Item 4 doc changes.
 
-Record in the Item 3 commit what a new pod answers to `POST /api/analytics/pageview`, and that it
-logs nothing at Warning or above. If it logs a Warning or Error, stop and report.
+  Either way, record the measurement in the Item 3 commit.
 
 ## Item 1: `ReaderAgent`, test first
 
-`src/Croft.Web/Analytics/ReaderAgent.cs`. It is a static `IsReader(string? userAgent,
-IReadOnlyList<string> extraTokens)` plus a small options record read from
-`Croft:Web:PageViews:ExcludedAgentTokens`, bound once at startup (blank entries ignored).
+`src/Croft.Web/Analytics/ReaderAgent.cs` and `PageViewOptions` (binding as in the design).
 
 Tests in `tests/Croft.Web.Tests/Analytics/ReaderAgentTests.cs`, no container:
 - one `[Theory]` row per string above, with the expected result;
-- an operator token (`"Cubot"`) drops a Firefox-shaped UA that contains it, and the built-in tokens
-  still apply when the operator list is empty or set.
+- operator tokens: `"Cubot"` drops a Firefox-shaped UA that contains it, matching is
+  case-insensitive (`"cubot"` drops `Cubot`), and the built-in tokens still apply when the operator
+  list is empty or set;
+- binding: `Croft:Web:PageViews:ExcludedAgentTokens:0 = "  Cubot "` and `:1 = "  "` bind to exactly
+  `["Cubot"]`. Bind through the same code `Program.cs` uses, never a copy.
 
-Break-it-once: drop rule 3's `bot` token. The Googlebot Smartphone, Applebot and iMessage rows must
-fail. Revert.
+Break-it-once: drop the `bot` token. The Applebot and iMessage rows must fail. Googlebot Smartphone
+still passes, through `compatible;`. Revert.
 
 ## Item 2: the count, outside the cache
 
-The middleware, `PageViewHeader`, `PageViewQueue`, `PageViewForwarder`, the `Post.razor` header,
-the registrations in `Program.cs` and the metrics, all as designed above.
+The middleware, `PageViewHeader`, `PageViewQueue`, `PageViewForwarder`, the referrer rule, the
+`Post.razor` header and comment, the registrations in `Program.cs` and the metrics, all as
+designed above. The beacon stays for now. Both mechanisms reach the API, which dedupes them, so the
+existing E2E suite must stay green after this item.
 
-Tests in `tests/Croft.Web.Tests/Analytics/ServerPageViewTests.cs`:
-- the factory shape is `ForwardedHeadersOnceTests.CreateFactory`: `RemoteIpStartupFilter` peer
-  `10.42.1.5`, `KnownNetworks` `10.42.0.0/16`, so `X-Forwarded-For` picks the client per request;
-- `StubBlogApiHandler` is seeded with a published post and a second "sentinel" post;
-- a capturing `DelegatingHandler` records each forwarded page view (path, headers, body) in a
-  `Channel`, and counts the `GET /api/posts/{slug}` reads;
-- the output cache is at its default (on, 1 minute) unless a test says otherwise.
+**API test first** (`tests/Croft.Api.Tests/PostsControllerTests.cs`):
+`Get_BySlug_HidesDraftsFromAnonymousCallers`. Anonymous `GET /api/posts/{slug}` of a draft answers
+404. Only the by-id case is pinned today (`Get_WithThePostId_StillHidesDraftsFromAnonymousCallers`,
+`:612`). If it fails, stop and report: that is a separate bug.
+
+**Web tests** in `tests/Croft.Web.Tests/Analytics/ServerPageViewTests.cs`. Set-up:
+- **Factory.** The shape of `ForwardedHeadersOnceTests.CreateFactory` (its `RecordingHandler` is
+  private, so reuse the shape only): `RemoteIpStartupFilter` peer `10.42.1.5`, `KnownNetworks`
+  `10.42.0.0/16`, so `X-Forwarded-For` picks the client per request.
+- **API stub.** `StubBlogApiHandler` seeded with a published post and a second "sentinel" post.
+- **Capture.** A capturing `DelegatingHandler`. It **answers the page-view POST itself** (204, or
+  what the test says) and records it (path, headers, body) in a `Channel`, so the stub's unlocked
+  `Requests` list is touched only by the request path. It counts the `GET /api/posts/{slug}` reads
+  under a lock.
+- **Cache.** The output cache stays at its default (on, 1 minute) unless a test says otherwise.
+- **Reader UA.** Every request that should count, and every non-agent negative, sends the Firefox
+  string from Item 1, so it fails for the reason the row names and no other.
+- **Logs.** Item 2 needs a capturing logger provider. The existing ones are private nested classes
+  (`BackchannelLogoutEndpointTests`, `ApiOutageTests`, `CspReportTests`, `KeyRingEncryptionTests`,
+  `WarmupContractTests`). Move `BackchannelLogoutEndpointTests.CapturingLoggerProvider` into
+  `tests/Croft.Web.Tests/CapturingLoggerProvider.cs` as `internal`, and point
+  `BackchannelLogoutEndpointTests` at it. That is a refactor with no assertion changes. Leave the
+  others alone.
+- **Staff cookies.** `AuthCookie.SignInAsync`, with the token entry's expiry a fixed
+  `new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero)`, not `UtcNow`.
 
 **Waiting.** Waits are on the channel, with `WaitAsync(TimeSpan.FromSeconds(10))`. A test that
-expects **no** forward uses the sentinel: after the request under test (body read to the end), GET
-the sentinel post with a counted UA from another client, wait for its forward, then assert that it
-is the **only** one. The queue has one reader and is first in, first out, and the decision is made
-before the response completes, so anything the first request queued would have arrived first. No
+expects **no** forward uses the sentinel:
+1. send the request under test and read its body to the end;
+2. GET the sentinel post as a counted reader from another client;
+3. wait for the sentinel's forward;
+4. assert that it is the **only** forward.
+
+This works because the queue has one reader and is first in, first out, and under TestServer the
+body ends only after the pipeline (and so the enqueue) has finished. Say so in a comment. No
 sleeps, no "wait and see nothing".
 
-1. `AnAnonymousGetOfAPost_ForwardsOneView_WithItsIdReferrerVisitorKeyAndAgent`: one forward to
+The tests:
+1. `AnAnonymousGetOfAPost_ForwardsOneView_WithItsIdReferrerVisitorKeyAndAgent`. One forward to
    `/api/analytics/pageview`, with:
-   - body `postId` = the post's id and `referrer` = the request's `Referer`
-     (`https://mastodon.example/@a/1`);
+   - body `postId` = the post's id and `referrer` = `https://mastodon.example/@a/1` (the request's
+     `Referer`);
    - `X-Visitor-IP` = the `X-Forwarded-For` client and `X-Analytics-Key` = the ingest key;
    - `User-Agent` = the Firefox string.
 
-   Also: no `Referer` gives a `null` referrer.
-2. `ACachedPost_StillCountsForTheNextReader`: client A, then client B, both GET the post.
+   Also, two more forwards:
+   - no `Referer` gives a `null` referrer;
+   - `Referer: https://blog.test/search?q=secret#x` (the factory's `Blog:BaseUrl` origin) is
+     forwarded as `https://blog.test/search`.
+2. `ACachedPost_StillCountsForTheNextReader`. Client A, then client B, both GET the post.
    - The stub saw **one** `GET /api/posts/{slug}`.
    - B's response has an `Age` header (it was a hit).
    - Two forwards arrive, with A's and B's addresses and the same post id.
-
-   Break-it-once: move the `UseMiddleware<PageViewCountingMiddleware>()` line to just after
-   `UseReadingPageCache` (inside the cache). This test must fail (B is not forwarded) while test 1
-   passes. Revert.
-3. `TheSameReaderTwice_IsForwardedTwice_TheApiDedupes`: two forwards with the same address. The
+3. `TheSameReaderTwice_IsForwardedTwice_TheApiDedupes`. Two forwards with the same address. The
    once-per-reader-per-day rule is the API's, already pinned by
-   `AnalyticsControllerTests.RecordPageView_SameIpSameDay_CountsOnce_NextDayTwice` and the midnight
-   tests (18e). Name them in the test's comment, and don't duplicate them. The E2E reload test
-   (Item 4) checks the two apps together.
+   `AnalyticsControllerTests.RecordPageView_SameIpSameDay_CountsOnce_NextDayTwice` and the 18e
+   midnight tests. Name them in the comment and don't duplicate them. Item 3's E2E reload test
+   checks both apps together.
 4. `[Theory] NotCounted` (sentinel pattern), one row each:
    - `HEAD` of the post;
-   - an unknown slug (404);
-   - a draft (the stub answers 404, as the API answers an anonymous reader: name the API test that
-     pins it, or add one to `PostsControllerTests` if none does);
+   - an unknown slug (404). This is also the draft case: the API answers an anonymous reader 404 for
+     a draft (the new API test), and `RecordPageView_DraftPost_IsNotCounted` backs it. Say so in the
+     row's comment; there is no separate draft row, it would be the same request;
    - a page at `/{slug}`, and the home page;
-   - each prefetch header form;
-   - each not-counted UA from Item 1 (a representative five is enough here: Mastodon, Cardy B,
-     Googlebot Smartphone, curl, none);
-   - an Admin and an Editor cookie (`AuthCookie.SignInAsync`, as `AnalyticsProxyForwardingTests` does).
+   - each prefetch header form: `Sec-Purpose: prefetch`, `Sec-Purpose: prefetch;prerender`,
+     `Purpose: prefetch`, `X-Purpose: preview`, `X-Moz: prefetch`, `X-Moz: prerender`;
+   - five not-counted UAs from Item 1: Mastodon, Cardy B, Googlebot Smartphone, curl, none;
+   - an Admin cookie and an Editor cookie.
 
-   Also assert `croft.web.page_views.skipped` for one staff, one agent and one prefetch row (the
-   `WebMetricsTests` listener; put the class in its `CroftMetricsGroup` collection).
-
-   Break-it-once: make the method check read `context.Request.Method` after `next` instead of on
-   entry. The `HEAD` row must fail. Revert.
-5. `AnEnhancedNavigationFetch_Counts`: a GET with `Accept: text/html; blazor-enhanced-nav=on` is
+   Also assert `croft.web.page_views.skipped` for one staff, one prefetch and one agent row, plus
+   one row that fails two checks (an Admin with the Googlebot UA), which must be recorded as
+   `staff`. Use the `WebMetricsTests` listener, and put the class in its `CroftMetricsGroup`
+   collection.
+5. `AnEnhancedNavigationFetch_Counts`. A GET with `Accept: text/html; blazor-enhanced-nav=on` is
    forwarded.
-6. `TheResponseDoesNotWaitForTheApi`: the capturing handler holds the page-view POST on a
+6. `TheResponseDoesNotWaitForTheApi`. The capturing handler holds the page-view POST on a
    `TaskCompletionSource`. The post's GET completes with 200 while it is held (await the GET with a
    10 s `WaitAsync`, then release).
-7. `AFailingForward_LogsOneWarning_AndIsCounted`: the handler answers 500 for the page-view POST.
-   - One Warning `PageViewForwardFailed` is logged (a capturing logger provider, as other Web tests
-     do; find one, don't build a second).
-   - It contains the post id and not the visitor address, the UA or the referrer.
-   - `forwarded{outcome=failed}` is 1, and the next view is still forwarded (the loop survived).
-   - A thrown `HttpRequestException` gives the same result.
-8. `AFullQueue_DropsAndCounts`: a unit test on `PageViewQueue` with a test-only capacity of 2 (an
-   `internal` constructor) and no reader: the third `TryWrite` returns false and
-   `forwarded{outcome=dropped}` is 1.
+7. `ForwardFailures_LogOneWarningUntilASuccess`. The handler answers 500 twice, then 204, then 500,
+   for four views.
+   - The captured `PageViewForwardFailed` events (matched by event name) are exactly two: the first
+     and the fourth. Assert on that event, not on the total number of Warnings: the resilience
+     pipeline logs its own.
+   - One `PageViewForwardRecovered` carries a failure count of 2.
+   - The Warnings contain the post id and none of the visitor address, the UA or the referrer.
+   - `forwarded{outcome=failed}` is 3 and `forwarded{outcome=sent}` is 1.
+   - A thrown `HttpRequestException` instead of a 500 gives the same result.
+8. `AFullQueue_DropsAndCounts`. A unit test on `PageViewQueue` with capacity 2 and no reader: the
+   third `TryEnqueue` returns false and `forwarded{outcome=dropped}` is 1.
 
-Break-it-once for test 1: remove the header line in `Post.razor`. Tests 1 and 2 must fail. Revert.
+Break-it-once (run the class each time, record the results in the commit, revert each):
+- **The header.** Remove the header line in `Post.razor`. Tests 1 and 2 must fail.
+- **The position.** Move the `UseMiddleware<PageViewCountingMiddleware>()` line to just after
+  `UseReadingPageCache` (inside the cache). Test 2 must fail (B is not forwarded) while test 1
+  passes.
+- **HEAD.** Move the registration to just after the W-101 block, where the method is already GET.
+  The `HEAD` row must fail.
+- **Prefetch.** Delete the prefetch check. The six prefetch rows must fail.
+- **Referrer.** Delete the same-origin cut. Test 1's search-referrer assertion must fail.
 
-## Item 3: remove the beacon, retire W-044
+## Item 3: remove the beacon, retire W-044, move every test that depended on it
 
+One commit: the removal and every test that depended on the beacon, so the suites stay green.
+
+**Code:**
 - Delete `wwwroot/js/analytics.js`.
 - `App.razor:77`: remove the script tag.
 - `static-glue.js`: remove `recordPostView` (`:70-78`) and its call (`:43`).
 - `Post.razor:45`: remove `data-post-id` (nothing else reads it).
-- `Program.cs`: remove `MaxBeaconBytes`, the endpoint at `:597-679`, `ReadAtMostAsync` (`:1071`,
-  used only there) and the CSP comment at `:274-276`. Keep the sentence about no contributor if it
-  still says something true. Otherwise drop it.
-- `SiteFilesService.cs:36`: remove `/api/analytics/pageview`. The `/api/` prefix is still reserved
-  (`ReservedPrefixes`), so a site file there still fails startup. Show in the commit that the
-  existing SiteFiles test for `/api/` paths still passes.
-- `docs/workarounds.md`:
-  - remove the `### W-044` entry and its markers;
-  - add a line under "Retired" (the register's rule: plain line, ID never reused): the page-view
-    beacon was removed in brief 20a (issue #130), views are counted on the server, nothing parses a
-    `text/plain` body any more;
-  - add one sentence to W-101's "Our code": `PageViewCountingMiddleware` sits outside
-    `HeadRequestMiddleware` so it sees the real method.
+- `Program.cs`: remove `MaxBeaconBytes`, the endpoint (`:597-676`), `ReadAtMostAsync` (`:1071`, used
+  only there) and the CSP comment at `:274-276`. Keep the sentence about no contributor only if it
+  still says something true.
+- The rollout measurement and the 410 tombstone decision from "Rolling deploy".
+- `SiteFilesService.cs:36`: remove `/api/analytics/pageview`, unless the tombstone is mapped. The
+  `/api/` prefix stays reserved (`ReservedPrefixes`), and `SiteFilesServiceTests.cs:186`
+  (`/api/anything`) must still pass.
 
-  `WorkaroundRegisterTests` must pass.
-- Tests that used the beacon endpoint only as a probe. These are rule-5-sanctioned input changes;
-  name each in the commit message.
-  - `ForwardedHeadersOnceTests` (`:32-41`, `:112-121`): probe with `GET /api/media/{guid}` instead.
-    It goes through the same `ForwardVisitor`. The assertions on the address stay as they are; the
-    expected status becomes whatever the media proxy answers with the stub.
-  - `ClientRequestLimitTests.ARequestBodySentSlowerThanTheMinimumRate_IsAborted` (`:302`): use
-    `POST /csp-report`, which reads its body. The 408 assertion stays.
-- Tests of the removed feature. Delete them and say so in the commit:
-  - `AnalyticsProxyForwardingTests` (forwarding and staff are now covered by Item 2 tests 1 and 4);
-  - `PageViewBeaconLimitTests`;
-  - the `data-post-id` assertion at `PostPageLoadTests.cs:53-54`.
+**`docs/workarounds.md`:**
+- Remove the `### W-044` entry and its markers.
+- Add a line under "Retired" (plain line, ID never reused): the page-view beacon was removed in
+  brief 20a (issue #130), views are counted on the server, and nothing parses a `text/plain` body
+  any more.
+- Add one sentence to W-101's "Our code": `PageViewCountingMiddleware` sits outside
+  `HeadRequestMiddleware` so it sees the real method.
 
-  Before you delete them, check that every behaviour they pinned is either gone or covered by an
-  Item 2 test. List the mapping in the commit message.
+`WorkaroundRegisterTests` must pass.
 
-Break-it-once: none (removal). Evidence instead: `grep -rn "analytics.js\|recordPageView\|blogAnalytics\|W-044" src tests docs/workarounds.md`
-is empty, plus the endpoint check from "Rolling deploy" above.
+**E2E support** (in `tests/Croft.Web.E2E`):
+- **`ReaderAgents.Firefox`.** A `public const string` holding the Firefox string from Item 1, in
+  `tests/Croft.Web.E2E/ReaderAgents.cs`.
+- **`WebTest` contexts.** `WebTest` overrides `ContextOptions()` to set `UserAgent =
+  ReaderAgents.Firefox`, so `Page` (anonymous or signed in) is a reader the way a real browser is.
+  Playwright's headless Chromium sends `HeadlessChrome` otherwise, which is (rightly) not counted.
+  Add `protected Task<IBrowserContext> NewReaderContextAsync()` (the same options, for
+  `Browser.NewContextAsync()` sites). If `WebTest` already sets context options, merge into them.
+  A comment says why.
+- **`Poll.UntilAsync`.** `HaTests` derives from `PageTest`, not `WebTest` (`HaTests.cs:34`). So move
+  `HaTests.PollUntilAsync` (`:468-480`) into a new `internal static class Poll` in
+  `tests/Croft.Web.E2E/Poll.cs` as `UntilAsync`, and make `HaTests` call it. Don't keep a copy. New
+  callers use a 1 s interval and a 15 s timeout.
+- **`AssertTotalViewsEventuallyAsync(Guid postId, int expected)`**, in `WebTest`. It polls with
+  `Poll.UntilAsync`: each round does `GotoAsync` to `/admin/posts/{id}/analytics` as the signed-in
+  admin and reads `.analytics__total`. It finally asserts `Total views: {expected}`.
+- **Negative cases use the sentinel.** After the visit under test, the same reader context opens a
+  second, freshly created post. The test waits until that post shows 1, then asserts the first
+  post's count. The queue is first in, first out, so the earlier visit has been decided by then.
+  The sentinel navigation starts only after the visit under test has finished loading. Say so in a
+  comment.
 
-## Item 4: E2E, outcome on the admin page
+**Every beacon-dependent test site.** Rule 5: the beacon's own assertions (a POST seen, answered
+204, its body) go with the beacon. Every outcome assertion (view counts, rendering, CSP, navigation)
+is kept with its expected value. Name each line below in the commit message.
 
-Replace `StaticBeaconTests.cs` and rewrite `AnalyticsViewCountTests.cs` as
-`ServerPageViewE2ETests`. The beacon routing goes; the outcome assertions stay. Rule 5: the
-"answered 204" beacon assertions go with the beacon, and the view-count assertions are kept with
-their expected values. Say so in the commit.
+| Site | Change |
+|---|---|
+| `tests/Croft.Web.E2E/AnalyticsViewCountTests.cs` (whole file) | **Replaced** by `ServerPageViewE2ETests.cs` (`: WebTest`) tests 1, 2 and 4 below. The 204 beacon assertions are deleted with the beacon. The `Total views` expectations (1, 1, 0) are kept |
+| `tests/Croft.Web.E2E/StaticBeaconTests.cs` (whole file) | **Deleted**, mapped per test: `FullLoadOfAPost_SendsExactlyOneBeacon` → E2E test 1. `EnhancedNavigationToAnotherPost_…` → E2E test 3. `PagesThatAreNotPosts_SendNoBeacon_OnAFullLoad` and `EnhancedNavigationToPagesThatAreNotPosts_SendsNoBeacon` → Item 2 test 4's page and home rows (the server can't count a page: no header), so no E2E replacement. `TheApisViewCount_RisesByExactlyTheViews` → E2E tests 1 and 3 |
+| `tests/Croft.Web.E2E/PostPageTests.cs:146-161` `PostPage_AnonymousVisit_IncrementsViewCountByOne` | **Deleted**, a duplicate of E2E test 1 (same visit, same `Total views: 1`) |
+| `tests/Croft.Web.E2E/PostPageTests.cs:177-219` `PostPage_RelatedLinkClick_ShowsNewPostAndCountsItsView` | **Kept**. Delete the beacon wait and the `204`/`PostData` assertions (`:196-197`, `:211-215`). Replace the final `AssertTotalViewsAsync(relPostId, 1)` with `AssertTotalViewsEventuallyAsync(relPostId, 1)`. Its `Page` is a reader through `WebTest` |
+| `tests/Croft.Web.E2E/PostPageTests.cs:377-393` `VisitPostCountingBeaconsAsync` | **Deleted** (no callers left) |
+| `tests/Croft.Web.E2E/AdminTests.cs:282-300` `PostAnalyticsPage_ShowsTotalViews_AndTheChartData` | **Kept**. The visit uses `NewReaderContextAsync()` and a plain `GotoAsync`. `Total views: 1` becomes `AssertTotalViewsEventuallyAsync(postId, 1)`, then the chart-line assertions run as today |
+| `tests/Croft.Web.E2E/AdminTests.cs:700-716` `VisitPostCountingBeaconsAsync` | **Deleted** (no callers left) |
+| `tests/Croft.Web.E2E/LargeDataTests.cs:109-124` `PostPage_BecomesInteractiveWithinTwoSeconds` | **Kept** (opt-in `LargeData`). Delete `viewRecorded` and its 204 assertion. The "content rendered" signal is the `.post-hero__title` text check already in the window (`:121`) plus `WaitForInteractiveAsync`. Fix the comment at `:20` and `:111-113`. It runs only in its own suite. Run it once by hand if the large-data stack is available, otherwise say in the report that it was not run |
+| `tests/Croft.Web.E2E/CspPublicPagesTests.cs:93-124` `EnhancedNavigation_BetweenReadingPages_SendsTheBeacon_ZeroViolations` | **Kept**, renamed `EnhancedNavigation_BetweenReadingPages_ZeroViolations`. Delete the beacon wait and `beaconResponse.Ok` (`:106-112`). Keep the `hljs` and zero-violation assertions. Rename the step to "enhanced navigation to a post". Fix the class comment at `:10` |
+| `tests/Croft.Web.E2E/CspTests.cs:390-399` (chart step) | **Kept**. The visit uses `NewReaderContextAsync()`. `await beacon` becomes `AssertTotalViewsEventuallyAsync(_bannerId, n)`, where n is the count read before the visit + 1 (read it first: other steps may have viewed that post). The step then measures the chart page as today |
+| `tests/Croft.Web.Tests/AnalyticsProxyForwardingTests.cs` (whole file) | **Deleted**. Forwarding (address, key, body, UA) → Item 2 test 1. Staff → Item 2 test 4 |
+| `tests/Croft.Web.Tests/PageViewBeaconLimitTests.cs` (whole file) | **Deleted**. The 4 KiB body cap belongs to the removed endpoint, and no body is read any more |
+| `tests/Croft.Web.Tests/Components/PostPageLoadTests.cs:51-54` (`data-post-id`) | **Deleted**. The attribute is removed, and the post id now travels in the header (Item 2 tests 1-2) |
+| `tests/Croft.Web.Tests/ForwardedHeadersOnceTests.cs:32-41`, `:112-121` | **Input change**: probe with `GET /api/media/{guid}`, which goes through the same `ForwardVisitor`. The address assertions stay. The expected status becomes what the media proxy answers through the stub (state it) |
+| `tests/Croft.Web.Tests/ClientRequestLimitTests.cs:301-302` | **Input change**: `POST /csp-report` with `Content-Type: application/csp-report` on the raw request. Without it `CspReportEndpoint.cs:28-34` answers 415 before reading the body. The 408 assertion stays |
+| `tests/Croft.Web.Tests/Warmup/WebWarmupPlanTests.cs:69-77` `WarmupRequests_AreNeverCountedAsPageViews` | **Kept and made sound.** Forwards are asynchronous now, so after the warm-up GET the sentinel post as a reader (Firefox UA) and wait for its forward, then assert that the sentinel's is the only `analytics` request. The `because` text becomes "warm-up requests send no browser user agent". The assertion itself is unchanged |
+| `tests/Croft.Api.Tests/*` posting to `/api/analytics/pageview` | **Unchanged**: the API endpoint stays |
 
-- **Reader contexts** are created with `UserAgent` = the Firefox string from Item 1. Playwright's
-  headless Chromium sends `HeadlessChrome`, which is (rightly) not counted. A comment says so.
-- **Waiting.** The count is asynchronous by design, so the tests poll a concrete outcome, the
-  admin analytics page's `Total views: N`. Move `HaTests.PollUntilAsync` (`HaTests.cs:468-480`)
-  into `WebTest` as a `protected static` helper. `HaTests` uses it from there; don't copy it. Call it
-  with a 250 ms interval and a 15 s timeout, and reload the analytics page each round.
-- **Negative cases** use the sentinel: after the visit under test, the same reader opens a second,
-  fresh post, and the test waits until that post shows 1. The queue is first in, first out, so the
-  earlier visit has been decided by then. Only then assert the first post's count.
-
-Tests (each creates its own posts):
-1. `AnAnonymousReader_IsCountedOnce`: load the post, and the admin page shows `Total views: 1`.
+**E2E tests** in `tests/Croft.Web.E2E/ServerPageViewE2ETests.cs` (`: WebTest`), each creating its own
+posts:
+1. `AnAnonymousReader_IsCountedOnce`: a reader context loads the post, and
+   `AssertTotalViewsEventuallyAsync(post, 1)`.
 2. `AReload_DoesNotCountAgain`: load, reload, sentinel, and the post shows 1 (the API's
-   same-reader-same-day dedupe, end to end).
-3. `EnhancedNavigation_CountsThePostNavigatedTo`: from the home page, click through to the post (an
-   enhanced navigation; assert it was one, as `StaticBeaconTests` does today), and the post shows 1.
-4. `Staff_AreNotCounted`: the signed-in admin opens the post, then the sentinel (as an anonymous
-   reader in a second context, so the sentinel itself counts), and the post shows 0.
-5. `ABot_IsNotCounted`: a context with the Googlebot Smartphone UA opens the post, then the
-   sentinel from a Firefox context, and the post shows 0.
-6. In the `OutputCache` category (beside `OutputCacheTests`):
-   `ACachedPost_IsCounted`. Warm the entry with a plain `HttpClient` GET (no UA, so not counted).
-   Then a Firefox context loads the post. Assert that the main document response has an `Age`
-   header (it was a hit), and the post shows 1.
+   same-reader-same-day dedupe, end to end; a reload across midnight UTC is covered by the 18e
+   grace).
+3. `EnhancedNavigation_CountsThePostNavigatedTo`: from the home page, click through to the post.
+   Assert it was enhanced, as `CspPublicPagesTests` does with a window marker. The post shows 1.
+4. `Staff_AreNotCounted`: the signed-in admin (`Page`, a reader UA through `WebTest`) opens the
+   post. An anonymous reader context opens the sentinel, so the sentinel itself counts. The post
+   shows 0.
+5. `ABot_IsNotCounted`: a context with the Googlebot Smartphone UA opens the post, a reader context
+   opens the sentinel, and the post shows 0.
 
-- `CspTests.cs:390-399`: the chart step waits for the beacon. Make that visit with a Firefox
-  anonymous context and replace `await beacon` with `PollUntilAsync` on the post's
-  `Total views: 1` (or more). Keep the rest of that step.
+And in `tests/Croft.Web.E2E/ServerPageViewOutputCacheTests.cs` (`: StaticReadingTest`,
+`[Category("OutputCache")]`, with the same `[SetUp]` skip as `OutputCacheTests.cs:19-26`):
+6. `ACachedPost_IsCounted`: warm the entry with a plain `HttpClient` GET (no UA, so not counted).
+   Then a reader context loads the post. Assert that the main document response has an `Age`
+   header (it was a hit) and the post shows 1.
 
-Break-it-once (one run of the affected classes each, recorded in the commit):
+Break-it-once (one run of the affected classes each, recorded in the commit, reverted):
 - Comment out the `UseMiddleware<PageViewCountingMiddleware>()` line. Tests 1, 3 and 6 must fail.
 - Drop the staff check. Test 4 must fail.
+- Make `ReaderAgent.IsReader` return true. Test 5 must fail.
 
-Revert both.
+**Evidence grep.** It must come back empty, apart from the API's endpoint, its tests and the
+historical `docs/briefs/` and `docs/reviews/`:
 
-## Item 5: say what is counted
+```
+grep -rnI "analytics\.js\|recordPageView\|blogAnalytics\|sendBeacon\|VisitPostCountingBeacons\|W-044\|analytics/pageview\|beacon" \
+  src/Croft.Web tests/Croft.Web.Tests tests/Croft.Web.E2E docs/workarounds.md
+```
 
-- `README.md:556-557`: the Web app sends the ingest key "with every page view it forwards" (not
-  "every page-view beacon").
-- `k8s/README.md:396`: warm-up requests are never counted, because they send no browser user agent
-  (not "only the browser's beacon counts").
-- In `README.md` "What the app needs", one short paragraph **"Page views"**, five lines at most:
-  - counted on the server when a post page is served (also from the cache), with no script and no
-    cookie;
-  - not counted: bots and link previews (browser-shaped UAs only, minus the deny tokens), prefetches
-    and signed-in staff;
-  - extra tokens through `Croft__Web__PageViews__ExcludedAgentTokens__0`;
-  - once per reader per post per UTC day (with the midnight grace);
-  - the two Web metrics.
-- Beside the existing "Suggested text for the privacy page" (`README.md:614`), add a second quoted
-  block **"Page views."**:
-  - when you open a post, the server counts the view, with no cookie and no script;
-  - it stores a keyed hash of your IP address that changes every day (the address itself is not
-    stored, and views cannot be linked across days), your browser's user-agent string, the address
-    of the page that linked here if your browser sends it, and the time;
-  - it is used only for per-post view counts, never shared, and deleted after 90 days;
-  - legal basis Art. 6(1)(f) GDPR.
+`/_blazor/disconnect` "beacon" mentions in `CircuitCountingHandler.cs`,
+`CircuitAdmissionMiddleware.cs`, `CircuitAdmissionTests.cs` and `docs/workarounds.md:66` are
+Blazor's own beacon, not ours. List them in the commit as expected hits; any other hit is a miss.
 
-  Same "not legal advice" framing as the existing block.
+## Item 4: say what is counted
+
+**Stale wording.** Each of these becomes server-side counting:
+- `README.md:556-557`: "with every page view it forwards".
+- `k8s/secrets.example.md:40-41`: the same.
+- `k8s/README.md:396`: warm-up requests send no browser user agent, so they are never counted.
+- `AGENTS.md:335`: drop "the page-view beacon" from the reading pages' scripts.
+- `src/Croft.Web/Services/ApiImageProxy.cs:31`: "the pairing the page-view forward uses".
+- `src/Croft.Web/Components/Pages/Editor/DraftReviewPage.razor:168`: drop the beacon comparison.
+- `loadtest/record-assets.py:2-3`: post GETs replayed by k6 are not counted, because k6's UA is not
+  a browser's.
+- `dev/screenshot-gate/README.md:19-20` and `dev/screenshot-gate/capture/CaptureTests.cs:15`:
+  "regardless of view counting".
+- The comment- and description-only edits in `src/Croft.Api`, the only API edits allowed:
+  `Telemetry/ApiMetrics.cs:18` ("Page views, by deduplication outcome."),
+  `Services/AnalyticsService.cs:46` and `Program.cs:174`.
+
+**"Page views" paragraph.** Add a short one to `README.md` "What the app needs":
+- counted on the server when a post page is served (also from the cache), with no script and no
+  cookie;
+- not counted: browser-shaped UAs only (minus the deny tokens), so no bots or link previews; no
+  prefetches; no signed-in staff;
+- extra tokens through `Croft__Web__PageViews__ExcludedAgentTokens__0`;
+- once per reader per post per UTC day (with the midnight grace);
+- the two Web metrics;
+- per-reader counting needs the ingress to pass the real client address (layer-4 balancer with
+  PROXY protocol, see `k8s/README.md` "Client addresses").
+
+If the 410 tombstone was mapped in Item 3, add its pending removal here and in the AGENTS.md
+"Pending contracts" style: one line naming the release after which it goes.
+
+**Privacy text.** Edit the existing suggested privacy text (`README.md:614-624`). Its last sentence,
+"Nothing is stored about readers who only read.", is false next to page views. Scope it to the
+replies feature ("For the replies, nothing is stored about readers who only read.") and name that
+change in the commit. Then add a second quoted block **"Page views."**, framed "not legal advice"
+the same way:
+- when you open a post on this site, including moving to it from another page of the site, the
+  server counts the view. No cookie and no script are used, and prefetches made by your browser are
+  not counted;
+- it stores a keyed hash of your IP address. The address itself is not stored in readable form, and
+  the hash changes every day: on one day the same pseudonym appears for every post you view, but
+  rows can't be linked across days by the hash;
+- it also stores your browser's user-agent string, the page that linked here if your browser sends
+  it (for a page of this site, only its path), and the time;
+- these rows are used only for per-post view counts, never shared, and deleted after 90 days. The
+  per-post totals are kept;
+- the legal basis is our legitimate interest in knowing which articles are read (Art. 6(1)(f)
+  GDPR). You can object (Art. 21 GDPR) through the contact address in the Impressum;
+- the site does not act on Do Not Track or Global Privacy Control: it neither sells nor shares
+  data, and the count is first-party and per post;
+- since the count needs no script, it also covers readers who block scripts or trackers.
 
 ## Finally
 
-API, Web and E2E suites once after the last change, summary lines in your report
-(`dev/run-e2e.sh`, all three passes). Then `requesting-code-review`.
+Run the API, Web and E2E suites (`dev/run-e2e.sh`, all three passes) once after the last change,
+and put the summary lines in your report. Then `requesting-code-review`. Report to the controller
+with your commit shas. For after the deploy, add this to your report for the controller: run
+smoke-test step 8 (`docs/runbooks/smoke-test.md:33`), which checks that an anonymous view is
+counted in production behind the real ingress.
 
 ## Out of scope
 
-- Any change in `src/Croft.Api`: the endpoint, the dedupe, the hash, the stored columns, the
-  retention.
+- Any behaviour change in `src/Croft.Api` (the endpoint, dedupe, hash, columns, retention).
 - Renaming paths or scripts to get past blockers (owner decision).
+- Honouring DNT or `Sec-GPC` (owner decision 2026-12-04).
 - Counting static pages, the home page or list pages.
 - Speculation Rules (a later brief; it must revisit prerender counting).
-- Bot detection beyond the user agent (IP reputation, rate patterns, JavaScript challenges).
+- Bot detection beyond the user agent (IP reputation, rate patterns, JavaScript challenges), and
+  matching product tokens outside the parenthesised comment.
+- Draining the queue on shutdown.
 - Backfilling the views lost since 2026-11-14.
+
+## Amendment history
+
+Record only; the body above is authoritative.
+
+**Round 2 (2026-12-04), from GLM r1 and MiMo r1.** Each finding was checked against `eba15cd`.
+
+- **Delivery** (MiMo C2, GLM I10). **Accepted** (controller ruling): commit locally only, no push or
+  PR.
+- **Beacon-dependent sites** (MiMo C1, GLM I5). **Accepted**: the full site table in Item 3, from a
+  wider grep that also found `WebWarmupPlanTests:69-77` and the `/_blazor/disconnect` false
+  positives. The evidence grep now covers `analytics/pageview`, `beacon`, `sendBeacon` and
+  `VisitPostCountingBeacons`. Removal and test moves are one item, so each commit is green.
+- **HEAD break-it-once** (MiMo I1, GLM I1). **Accepted**: W-101 restores HEAD in its `finally`. The
+  break now moves the registration after W-101.
+- **`PollUntilAsync` placement** (MiMo I2, GLM I6). **Accepted**: `HaTests : PageTest`. It is now
+  an `internal static class Poll`.
+- **`/csp-report` probe** (MiMo I3, GLM I7). **Accepted**: `CspReportEndpoint.cs:28-34` answers
+  415 without the content type.
+- **E2E reload test straddling 00:30 UTC** (MiMo I4). **Rejected**: dedupe is per calendar day. Two
+  loads at 00:29:59 and 00:30:01 are the same day, so the second is a duplicate. Only a straddle of
+  00:00 matters, and the 18e grace covers it (`AcrossMidnight_AReloadCountsOnce`). GLM r1 reached
+  the same conclusion.
+- **Privacy text** (MiMo I5, GLM I8). **Accepted**:
+  - scope the "Nothing is stored…" sentence (verified at `README.md:623-624`);
+  - same-day pseudonym, "not stored in readable form", Art. 21, totals kept;
+  - enhanced navigation and prefetch wording, the DNT/GPC statement, the broader population.
+- **`bot` break-it-once** (GLM I2). **Accepted**: Googlebot Smartphone also carries `compatible;`.
+  The expected failing rows are now Applebot and iMessage.
+- **Staff E2E with a HeadlessChrome UA** (GLM I3). **Accepted**: `WebTest` contexts use the reader
+  UA, so the staff check is the one that excludes the admin.
+- **Vacuous negative rows** (GLM I4). **Accepted**: every non-agent row sends the reader UA. The
+  draft row is folded into the 404 row, and a new API test pins draft-by-slug → 404 (GLM checked
+  that none existed).
+- **iMessage and Signal** (GLM I9). **Accepted**: a wider verify list, an explicit token-less
+  fetcher limit, and Telegram, WhatsApp, LinkedIn, Samsung, FxiOS, BingPreview and k6 rows.
+- **Dead beacons during rollout** (GLM I11). **Accepted**: decided now (4xx with no Warning, else a
+  410 tombstone for one release). The stale-tab wording is corrected.
+- **Minor, accepted** (MiMo M1-M8, GLM minors):
+  - the header snapshot timing and the `[StreamRendering]` comment; the precedent wording;
+  - test 7 scoped to its event;
+  - the shared capturing logger extracted from `BackchannelLogoutEndpointTests`;
+  - a single `IsReader` signature with options binding and its test, `OrdinalIgnoreCase`;
+  - documenting IE11, Opera Mini, Pale Moon, Lynx and Fossibot;
+  - all prefetch headers as "contains", plus `X-Moz: prerender`;
+  - the L7 balancer note;
+  - E2E test 6's class and skip;
+  - the null-address note;
+  - `skipped` precedence (staff, prefetch, user_agent);
+  - the same-origin referrer cut to its path (a tightening);
+  - Warning logging on transition, not per failure;
+  - the raw-address-in-memory note;
+  - the fixed far-future cookie expiry;
+  - the stub's list kept off the background thread;
+  - the per-item cadence;
+  - the 1 s poll;
+  - break-it-onces for prefetch, referrer and E2E test 5;
+  - the stale-comment list (AGENTS.md, secrets.example, ApiImageProxy, DraftReviewPage,
+    WebWarmupPlanTests, loadtest, screenshot gate, the three API comments);
+  - the `release/11.0` citation;
+  - the endpoint end line (`:676`);
+  - the smoke-test step after the deploy.
+- **Product-token matching outside parentheses** (GLM minor). **Rejected**: no listed string changes
+  its verdict, and rule 1 already rejects every in-comment `AppleWebKit/` case seen (Cardy B,
+  Googlebot desktop, bingbot). It adds parsing for no measured gain.
+- **Draining the queue on shutdown** (GLM minor). **Rejected**: a drain must outlive
+  `stoppingToken` and couples to the host's shutdown timeout. The loss (at most 1024 views per pod
+  stop) is documented.
+- **Exact test names and paragraph length are over-specified** (GLM G). **Rejected for names**: they
+  make the rule-5 mapping and review traceable. The "five lines" cap is dropped.
+- **DNT and GPC** (both). Decided by the owner (2026-12-04): **not honoured**. The privacy text says
+  so.
