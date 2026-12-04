@@ -4,7 +4,9 @@
 GLM r1 and MiMo r1 reviews and #137's review notes for #135; the branch has origin/main 52f90e0
 merged in, and line numbers are those of that tree. Round 3 (this text): controller ruling, so the
 implementer never touches GitHub; pushes, dispatches, re-runs and branch clean-up are the
-controller's, at hand-off points H1-H8.*
+controller's, at hand-off points H1-H8 (d71a384). Round 4 (this text) folds in MiMo r2: strict
+read-back only for the run's own tag (I1), re-running pre-change runs (I2), the dispositions table
+(I3), the workaround-register reasoning (I4) and the minors M1-M5; GLM r2 is still to come.*
 
 Read AGENTS.md first and follow it. One commit per item. Every item is a workflow or its docs,
 which can't be unit tested. Per rule 1, the evidence is real GitHub runs: run URLs, `gh run view`
@@ -35,8 +37,10 @@ evidence goes into one final `git commit --allow-empty` "Brief 20b: release-gate
 after item 3, and your final report repeats it.
 
 What the controller does, and never more:
-- pushes `brief/20b` over SSH (`git push origin brief/20b`; the API and OAuth tokens can't push
-  workflow files);
+- pushes exactly the sha you report as `brief/20b`, over SSH: you commit on the local branch
+  `brief/20b` of your own worktree and report its full sha; the controller fetches that commit from
+  your worktree into its clone and runs `git push origin <sha>:refs/heads/brief/20b` (the API and
+  OAuth tokens can't push workflow files; your own remotes are read-only);
 - dispatches `gh workflow run release.yml --repo stevedcc/croft --ref brief/20b -f test_tag=ci-test`;
 - re-runs the jobs you name;
 - reads with `gh api … --paginate`, `gh run view`, `gh run download`, `git ls-remote`,
@@ -58,7 +62,14 @@ the dispatched commit):
 - `gh run download <id> -n digest-api -n digest-web`, which gives the `.tsv` digests;
 - for `croft-api` and `croft-web`:
   `gh api --paginate /users/stevedcc/packages/container/croft-<x>/versions --jq '.[] | select((.metadata.container.tags | index("ci-test-<sha7>")) or .name == "<digest>") | [.name, .created_at, .updated_at, (.metadata.container.tags | join(","))] | @tsv'`;
-- the failing step's log lines (`gh run view <id> --log-failed`).
+- the failing step's log lines (`gh run view <id> --log-failed`), and the `Tag` step's log lines
+  `<tag> -> <digest>` (the step summary isn't readable with the controller's tools; the log is).
+
+For a run with several attempts, every table is per attempt: `gh run view <id> --attempt <N> --json jobs …`.
+
+**At any hand-off,** if a log shows GitHub refusing a ref change for lack of the `workflows`
+permission (H5's branch creation as much as H7's fast-forward), you stop the brief there and report
+it (rule 8). Don't change the design.
 
 The hand-offs:
 
@@ -69,7 +80,9 @@ The hand-offs:
 - **H2, break-it-once A, three attempts of one run.** You commit throwaway A. The controller pushes
   and dispatches. Then:
   - after attempt 1, the controller collects the outputs and re-runs only `Tag`
-    (`gh run rerun <id> --job <Tag's databaseId>`);
+    (`gh run rerun <id> --job <Tag's databaseId>`). If GitHub refuses to re-run a skipped job,
+    the controller reports the exact error text instead: that is the attempt-2 evidence (a lone
+    re-run was impossible), and the next step goes ahead;
   - after attempt 2, outputs again, then `gh run rerun <id> --failed`;
   - after attempt 3, outputs again.
 - **H3, break-it-once B.** You commit the revert of A and then throwaway B. The controller pushes
@@ -77,7 +90,8 @@ The hand-offs:
 - **H4, break-it-once C.** You commit the revert of B and then throwaway C. The controller pushes
   and dispatches.
 - **H5, `base` creates `ci-test-released` (item 2).** You commit the revert of C and then item 2.
-  The controller pushes and dispatches.
+  The controller first checks `git ls-remote https://github.com/stevedcc/croft refs/heads/ci-test-released`
+  is empty (deleting a leftover `ci-test-released` if not, and saying so), then pushes and dispatches.
   - **Extra outputs:** `git ls-remote https://github.com/stevedcc/croft refs/heads/ci-test-released`
     after the run, and the read-only compares
     `gh api repos/stevedcc/croft/compare/v0.7.13...v0.7.15 --jq .status` and
@@ -88,8 +102,6 @@ The hand-offs:
   dispatches.
   - `base` must fast-forward `ci-test-released` across commits that changed `release.yml`.
   - **Extra outputs:** `base`'s full log, and `git ls-remote` for `ci-test-released`.
-  - **If the log shows the `workflows` permission refusal, you stop the brief there and report it**
-    (rule 8). Don't change the design.
 - **H8, clean-up and PR.** You commit item 3 and the evidence commit, then report.
   - The controller deletes `ci-test-released` (`git push origin --delete ci-test-released`) and
     pushes `brief/20b`.
@@ -137,15 +149,22 @@ merge `origin/main` again, merge, never rebase.
 - **No repository test reads `release.yml`.**
   `grep -rn 'release\.yml\|\.github' tests/ --include=*.cs` finds only a comment in
   `tests/Croft.Api.Tests/ReadyToRunPublishTests.cs:85`, and that test reads the Dockerfiles.
-- **`WorkaroundRegisterTests` scans only `src`, `tests`, `k8s` and `dev`**
-  (`ScannedRoots`, plus the root `*.props`/`*.targets`). **Ruling:** nothing in this brief is a
-  workaround register entry.
-  - The marker guard and the digest pre-check are fail-closed checks of our own invariants. They
-    compensate for no library defect: an `imagetools` that re-wrote the index would be a
-    legitimate tool behaviour that we refuse.
-  - Comments in `release.yml` document them (item 3).
-  - Don't add a `docs/workarounds.md` entry, because a marker under `.github/` can't be found by
-    the test.
+- **Workaround register: none of this brief's code is a workaround** (MiMo r2 I4 asked; this is the
+  reasoning, and the orchestrator puts the question to the owner in its report):
+  - AGENTS.md registers code that exists "only because a framework, library, browser or platform
+    behaves a certain way", so that an upgrade can remove it. Nothing here would be removed if
+    GitHub or buildx changed.
+  - **The smoke markers** check the gate's own invariant: four legs passed on this digest. If GitHub
+    re-evaluated `needs:` for a lone re-run, the check would stay, as defence in depth.
+  - **The dry-run pre-check and the read-back** assert that the bytes we tag are the bytes we
+    tested. A buildx that re-wrote the index would be behaving legitimately; we refuse it rather than
+    compensate for it.
+  - **`head -c -1`** parses the documented dry-run output (`fmt.Printf("%s\n", dt)`); a comment on
+    that line says so.
+  - The scan roots (`WorkaroundRegisterTests` scans only `src`, `tests`, `k8s` and `dev`) are not the
+    reason for the ruling. If the owner rules otherwise, adding `.github` to `ScannedRoots` plus one
+    register entry is a small follow-up; it is not done here.
+  - Comments in `release.yml` document the checks (item 3).
 
 ## Item 1: images are tagged only after every smoke leg passed, and only as the tested digest
 
@@ -263,33 +282,60 @@ for app in api web; do
   done
 done
 
+# The run's own tag is $image:$version (X.Y.Z, X.Y.Z-pre, or ci-test-<sha7>): no other run writes
+# it, so it is checked strictly. X.Y and latest are shared between releases (last writer wins,
+# README), so they are only reported.
+digest_of() {  # the sha256 of a tag's raw manifest bytes; fails if the tag doesn't exist
+  docker buildx imagetools inspect --raw "$1" > raw.json || { echo "::error::$1 does not exist"; return 1; }
+  echo "sha256:$(sha256sum raw.json | cut -d' ' -f1)"
+}
+
 # 2. Before any push: what imagetools would publish must be the tested bytes, for both images.
 for app in api web; do
   IFS=$'\t' read -r image version digest < "digest/$app.tsv"
   mapfile -t tags < "digest/$app.tags"
-  (( ${#tags[@]} > 0 )) || { echo "::error::no tags recorded for $image"; exit 1; }
+  own="$image:$version"
+  printf '%s\n' "${tags[@]}" | grep -qxF "$own" || { echo "::error::the run's own tag $own is not among the recorded tags"; exit 1; }
   for t in "${tags[@]}"; do
     [[ "$t" == "$image:"* ]] || { echo "::error::'$t' is not a tag of $image"; exit 1; }
   done
-  would_be="sha256:$(docker buildx imagetools create --dry-run --tag "${tags[0]}" "$image@$digest" | head -c -1 | sha256sum | cut -d' ' -f1)"
+  # --dry-run prints the bytes it would push plus one newline (fmt.Printf("%s\n", dt)): drop it.
+  would_be="sha256:$(docker buildx imagetools create --dry-run --tag "$own" "$image@$digest" | head -c -1 | sha256sum | cut -d' ' -f1)"
   [[ "$would_be" == "$digest" ]] || { echo "::error::imagetools would publish $would_be for $image, not the tested $digest"; exit 1; }
 done
 
-# 3. Push the tags, then read every one back.
+# 3. Push the tags, then read them back: the own tag strictly, the shared ones as a notice.
 for app in api web; do
   IFS=$'\t' read -r image version digest < "digest/$app.tsv"
   mapfile -t tags < "digest/$app.tags"
+  own="$image:$version"
   args=(); for t in "${tags[@]}"; do args+=(--tag "$t"); done
   docker buildx imagetools create "${args[@]}" "$image@$digest"
   for t in "${tags[@]}"; do
-    got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
+    got=$(digest_of "$t")
     echo "$t -> $got"
-    [[ "$got" == "$digest" ]] || { echo "::error::$t points at $got, not the tested $digest"; exit 1; }
+    if [[ "$got" != "$digest" ]]; then
+      if [[ "$t" == "$own" ]]; then echo "::error::$t points at $got, not the tested $digest"; exit 1; fi
+      echo "::notice::$t points at $got: another release tagged it after this one (shared tag, last writer wins)"
+    fi
   done
 done
 ```
 
-Then write a step summary line per tag. Also print `docker buildx version` in the log: the CLI
+**What is checked, exactly** (MiMo r2 I1):
+- **The run's own tag** (`$image:$version`, which is `X.Y.Z` on a release and `ci-test-<sha7>` on the
+  test path) must be in the recorded list and must resolve to the tested digest. Otherwise the job
+  fails.
+- **The shared tags** `X.Y` and `latest` are pre-checked with the same bytes (one push writes the
+  same `dt` to every tag). After the push they are only reported, because a concurrent newer release
+  may legitimately have moved them.
+- **The read-back hashes the raw bytes** (`imagetools inspect --raw` into a file; `$(…)` would strip a
+  trailing newline). It does not use `{{json .Manifest}}`'s `digest`, which buildx synthesises
+  (MiMo r2 M4).
+- **H1 must show that `.tsv`'s `version` is `ci-test-<sha7>` on the test path** (metadata-action's
+  `version` output). If it isn't, that is a finding: stop and report, don't adapt the check.
+
+Then write a step summary line per tag (the log lines above are what the controller collects). Also print `docker buildx version` in the log: the CLI
 floats with the runner image, and the pre-check is what makes that safe.
 
 **Why one source keeps the digest, and why the pre-check is exact** (cite in the commit message;
@@ -437,11 +483,14 @@ The `if:` skips prerelease tags only: a stable tag or a branch runs.
 
 **Steps:** download-artifact `digest-*` (merge-multiple), then Set up Buildx, then Log in to GHCR,
 then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail`. The script:
-- **Guard (MiMo F1).** For `api` and `web`, read `digest/<app>.tsv` and `digest/<app>.tags`. Every
-  tag must resolve to the recorded digest
-  (`docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest`);
-  otherwise `::error::` and exit 1. A lone re-run of `base` after a red `tag` therefore moves
-  nothing.
+- **Guard (MiMo F1, r2 I1, r2 M3).** For `api` and `web`, read `digest/<app>.tsv`. **The run's own
+  tag** `$image:$version` must resolve to the recorded digest, using the same `digest_of` as `tag`
+  (raw bytes into a file, then `sha256sum`). Shared tags (`X.Y`, `latest`) are not checked here: a
+  newer release may own them by now.
+  - A missing tag fails with `::error::<ref> does not exist`, because `digest_of` handles the failed
+    inspect itself rather than letting `set -e` end the script silently.
+  - A wrong digest fails with `::error::<ref> points at <got>, not the tested <digest>`.
+  - So a lone re-run of `base` after a red `tag` moves nothing.
 - **The target commit.**
   - On a tag: `target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)`.
     This peels an annotated tag to its commit; don't rely on `GITHUB_SHA`'s meaning for tag refs
@@ -480,8 +529,8 @@ then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail
 3. **Break-it-once D: the guard refuses untagged images.**
    - **The throwaway commit** sets `base`'s `needs: [image]` and makes smoke fail
      (`EXPECTED_VERSION: …-broken`), so `tag` never runs. Hand-off H6.
-   - **Expected:** `base` fails on "does not resolve to the recorded digest" (or the tag is
-     missing), and `ci-test-released` doesn't move: quote `git ls-remote` before and after.
+   - **Expected:** `base` fails with `::error::ghcr.io/stevedcc/croft-api:ci-test-<sha7> does not exist`,
+     and `ci-test-released` doesn't move: quote `git ls-remote` before and after.
    - **Revert** the throwaway commit. The run on the revert (H7) is step 2.
 4. **The `behind` and `ahead` paths against the live API, read-only (the controller, in H5):** `compare` for
    `v0.7.13...v0.7.15` (`ahead`) and `v0.7.15...v0.7.13` (`behind`) and quote the statuses.
@@ -497,8 +546,11 @@ then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail
 F5):
 - **Order:** images are pushed by digest, smoke-tested, then tagged, and then `release` and `base`
   run.
-- **Nothing is tagged on GHCR, and `released` doesn't move, before every smoke leg passed for that
-  digest.** A smoke or `tag` failure therefore ships nothing.
+- **Nothing is tagged on GHCR, and `released` doesn't move, unless all four smoke legs passed on
+  that digest in this run** (in this or an earlier attempt: a leg's marker from a passing attempt
+  stays). So a red smoke ships nothing (MiMo r2 M1).
+- **A `tag` failure can leave some tags** (1d's residual). Each points at the tested, signed digest,
+  because the pre-check ran before any push.
 - **A failure after `tag`** (`release` or `base`) leaves tested, signed images deployed, so the run
   is red with the release live. Repair it with "Re-run failed jobs".
 - **Why `tag` is one job, why it checks the markers, and why it runs the dry-run pre-check:** say it
@@ -516,8 +568,15 @@ F5):
     digest, which is smoke-tested again.
   - Otherwise, fix it on `main` and release the next patch. `auto-release` counts from the highest
     git tag, so the red version number is skipped.
-- **Never dispatch `release.yml` on a tag older than this change** (GLM F4). That tag's own workflow
-  file tags before smoke.
+- **Never dispatch, and never re-run in any form, a `release.yml` run whose workflow predates this
+  change** (GLM F4, MiMo r2 I2). A dispatch on an old tag uses that tag's old workflow file. Re-running
+  an old run uses the file of that run's commit, and the old file tags before smoke.
+  - "Re-run all jobs" on, say, v0.7.16's red run (re-runnable for 30 days) rebuilds and pushes
+    `0.7.16`, `0.7` and `latest` before its smoke legs, all over again.
+  - Flux is unaffected, because its ImagePolicy picks the highest semver tag. But `latest` and `0.7`
+    would land on an untested digest.
+  - **Mitigation:** this rule in the README, plus owner action 6. No check can be added to an old
+    workflow file, so it is guidance.
 - **The `released` branch:**
   - what moves it, and that production's k8s base follows it **from the moment the flux repo points
     at it** (MiMo F4);
@@ -564,11 +623,68 @@ In the report, list:
    - a moving non-`v` tag `released` with Flux `ref.tag`, if tags are not refused (bot tags at
      workflow-changing commits have worked);
    - moving tag creation to the end of a green release run, which redesigns `auto-release.yml`.
-5. **`~/sites/crawford.dev`:**
+5. **Workaround register (MiMo r2 I4):** confirm the ruling that the smoke markers and the digest
+   checks are not workarounds. If they are, a follow-up adds `.github` to `ScannedRoots` and registers
+   them.
+6. **After the merge, never re-run (in any form) or dispatch a `release.yml` run from before the
+   merge,** red v0.7.14-v0.7.16 included: the old workflow tags before smoke. Their runs stay
+   re-runnable for 30 days after they ran.
+7. **`~/sites/crawford.dev`:**
    - its README ("A Croft release deploys itself") and `kustomization.yaml`'s comment on `croft`
      describe the base ref;
    - `fetch-croft-base.sh` takes a tag. For a local diff, the `released` base is
      `https://github.com/stevedcc/croft/archive/refs/heads/released.tar.gz`.
+
+## Review dispositions
+
+Every round-1 finding gets one line here, including those folded in without a citation (MiMo r2 I3).
+
+MiMo r1:
+- **F1:** smoke markers (1c, 1d), the guard in `base`, and break-it-once A and B. Declined for
+  `release` (1e).
+- **F2:** the dry-run pre-check (1d).
+- **F3:** item 3 wording.
+- **F4:** owner actions 1-2, and the README.
+- **F5:** the 3-attempt loop (item 2).
+- **F6:** documented in item 3.
+- **F7a/b:** break-it-once A and B. **F7c:** one `tag` job. **F7d:** the controller proves the
+  stable path.
+- **F8:** the workaround-register reasoning in the facts section, now with its reasons (r2 I4).
+- **F9:** line numbers are for the 52f90e0 tree only, and commit messages cite jobs and steps by
+  name (top of the brief).
+
+GLM r1:
+- **F1:** the pre-check.
+- **F2:** `base` needs `tag`.
+- **F3:** owner action 1.
+- **F4:** the markers, the README re-run guidance, and the never-dispatch-or-re-run rule (extended
+  by r2 I2).
+- **F5:** item 3.
+- **F6:** documented.
+- **F7:** the single `tag` job (1d).
+- **F8:** `base` runs on the test path (H5-H7).
+- **F9:** the loop.
+- **F10:** owner action 3.
+- **F11:** the commit is peeled through the commits API.
+- **F12:** actionlint.
+- **F13:** break-it-once C.
+- **F14:** `--paginate`.
+- **F15:** `overwrite: true`.
+- **F16:** the facts are updated (v0.7.16 red and deployed, the precondition met, v0.7.17/18 green,
+  lines re-anchored after merging 52f90e0).
+- **F17:** buildx citations are at tag v0.39.1 (1d).
+
+MiMo r2:
+- **I1:** strict check for the own tag only; shared tags reported (1d, `base` guard).
+- **I2:** the never-re-run rule and owner action 6.
+- **I3:** this section.
+- **I4:** the reasoning in the facts section, and an owner question.
+- **M1:** item 3 wording.
+- **M2:** the hand-off one-liners (log lines, `--attempt`, a refused lone re-run, a leftover
+  `ci-test-released`).
+- **M3:** `digest_of`'s error text, and the stop rule at any hand-off.
+- **M4:** the raw-bytes read-back, and the newline comment.
+- **M5:** the controller pushes the reported sha.
 
 ## Out of scope
 
