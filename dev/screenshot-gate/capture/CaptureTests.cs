@@ -12,7 +12,7 @@ namespace ScreenshotGate.Capture;
 /// Every value on these pages is a constant of the seed — no run ids, no clock text (the
 /// draft's "Saved hh:mm" label only appears after an in-session save, so the editor is
 /// captured on load) — and the admin surfaces capture before any public post page is visited,
-/// so the posts grid's Views column reads 0 regardless of beacon timing. Animations are
+/// so the posts grid's Views column reads 0 regardless of view counting. Animations are
 /// disabled in the screenshot options so a capture can never catch a transition mid-frame.
 /// One context per capture (its own viewport and theme preference), login through the mock
 /// IdP for the staff surfaces — the ScreenshotTests capture pattern, against a deterministic
