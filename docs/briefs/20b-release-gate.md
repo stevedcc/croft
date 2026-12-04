@@ -1,285 +1,517 @@
 # Brief 20b: a release reaches production only after its smoke tests pass (issue #135)
 
+*Amendment history: round 1 at 1f07228 (drafted against f51a113). Round 2 (this text) folds in the
+GLM r1 and MiMo r1 reviews and #137's review notes for #135; the branch now has origin/main
+52f90e0 merged in, and line numbers are those of that tree.*
+
 Read AGENTS.md first and follow it. One commit per item. Every item is a workflow or its docs,
-which can't be unit tested: per rule 1, the evidence is real GitHub runs, quoted in each commit
-message (run URLs, `gh run view` job tables, `gh api` package listings).
+which can't be unit tested. Per rule 1, the evidence is real GitHub runs, quoted in each commit
+message: run URLs, `gh run view` job tables and `gh api` package listings. Cite jobs and steps by
+name in commit messages, not by line number: the line numbers below are for the current tree only.
 
-**Pushing and dispatching exception:** you MAY push your branch `brief/20b` to `origin` (also the
-throwaway break-it-once commit of item 1 and its revert), open ONE draft PR, and dispatch
-`release.yml` **on `brief/20b` only** (`gh workflow run release.yml --repo stevedcc/croft --ref
-brief/20b -f test_tag=ci-test`), which is the test path: it pushes only `ci-test-<short sha>` and
-creates no Release. **Never** push a tag, dispatch on a tag, dispatch `auto-release.yml` with
-`dry_run=false`, push to `main`, delete GHCR package versions, or change repository settings,
-rulesets or secrets. The real-release parts (item 2, and items 1's `X.Y.Z`/`X.Y`/`latest` tags)
-are proven at the next real release by the orchestrator. No `src/` change, so no E2E run.
+**Pushing and dispatching exception.** You MAY:
+- push your branch `brief/20b` to `origin` with `git push` over SSH. `origin` is
+  `git@github.com:stevedcc/croft.git`. The GitHub API and OAuth tokens can't push changes to
+  workflow files (no `workflow` scope), so never use them for this. This covers the throwaway
+  break-it-once commits below and their reverts;
+- open ONE draft PR. When the orchestrator merges it, it must be a merge commit;
+- dispatch `release.yml` **on `brief/20b` only**, which is the test path:
+  `gh workflow run release.yml --repo stevedcc/croft --ref brief/20b -f test_tag=ci-test`;
+- re-run jobs of those test-path runs (`gh run rerun <id> [--job <job id>|--failed]`);
+- delete the branch `ci-test-released` at the end (`git push origin --delete ci-test-released`),
+  which item 2 creates.
 
-**Precondition:** the arm64 smoke fix (branch `fix/smoke-platform-inspect`, 288484e: `--platform`
-on `docker image inspect` in the Smoke step) must be on `origin/main`. Check with
-`git show origin/main:.github/workflows/release.yml | grep -n 'docker image inspect'`: the line
-must carry `--platform` (works whether 288484e was merged or squashed).
-If it is not merged, **stop and report**: without it every arm64 smoke leg is red and the test
-path can't show a green gate. If it is, `git merge origin/main` into `brief/20b` first (merge,
-never rebase).
+**Never:**
+- push a tag, dispatch on a tag, or dispatch `auto-release.yml` with `dry_run=false`;
+- push to `main`, or create or move the `released` branch;
+- delete GHCR package versions;
+- change repository settings, rulesets or secrets.
+
+Three things are proven only at the next real release, by the orchestrator: item 2 on a stable
+tag, and the `X.Y.Z`/`X.Y`/`latest` tags of item 1. No `src/` change, so no E2E run.
+
+**Precondition (met as of 52f90e0):** the arm64 smoke fix #137 (merge 4c9064a, `--platform` on
+`docker image inspect`) is on `origin/main` and merged into this branch (8ebc76a). Check it:
+`grep -n 'docker image inspect' .github/workflows/release.yml` must show `--platform`. If you
+merge `origin/main` again, merge, never rebase.
 
 ## What the owner saw (facts, verified 2026-12-04)
 
-- v0.7.14 (2026-11-19) and v0.7.15 (2026-12-04) release runs were **red** (both arm64 smoke legs),
-  had no GitHub Release, and production ran them anyway (0.7.15 in the footer).
-- Why: `release.yml`'s `image` job (`.github/workflows/release.yml:130-146`) builds with
-  `push: true` and `tags: ${{ steps.meta.outputs.tags }}`, so `X.Y.Z`, `X.Y` and `latest` exist on
-  GHCR before `smoke` (:226) starts. Flux image automation (an `ImagePolicy` of `>=0.6.9`, stable
-  tags) commits any new semver tag into the crawford.dev repo within ~7 minutes. `smoke` gates only
-  the `release` job (:324).
-- GHCR shows it: `gh api '/users/stevedcc/packages/container/croft-api/versions?per_page=15'` lists
-  version `1697692737` created 12:35:31Z with tags `0.7.15,0.7,latest`, before the smoke legs ran.
-  The fix branch's own test run (12:58:17Z) shows `ci-test-288484e` the same way: the test path tags
-  before smoke too.
-- Each run also leaves untagged versions (the two platform manifests and the attestation/signature
-  artifacts) and one `sha256-<hex>` tag (the referrers fallback tag cosign/attest push, because GHCR
-  has no referrers API). Those are not semver, so no `ImagePolicy` selects them.
-- The k8s base: the crawford.dev deploy repo includes `croft/` from the flux repo's `croft`
-  GitRepository, which (crawford.dev README "A Croft release deploys itself"; brief 15c "the
-  GitRepository semver ref") follows the newest `vX.Y.Z` **git tag** by semver. The base names
-  images only as `croft-api` / `croft-web` (`k8s/api-deployment.yaml:80,132`,
-  `k8s/web-deployment.yaml:90,117`); the site's `images:` block (`newTag`, set by image
-  automation) supplies the version. `auto-release.yml:152-166` pushes the git tag **before**
-  release.yml runs, and a hand-made release is a pushed tag too. So today a red release rolls the
-  base of version N onto the images of N-1 and leaves them paired that way until the next green
-  release: an untested pairing (a base that adds an env var, a probe path or an init-container
-  argument the old image doesn't know breaks the pods). Item 2 gates the base too.
-- No repository test reads `release.yml` (`grep -rn 'release\.yml\|\.github' tests/ --include=*.cs`:
-  only a comment in `tests/Croft.Api.Tests/ReadyToRunPublishTests.cs:85`; that test reads the
-  Dockerfiles, which this brief doesn't touch). It must stay green anyway (it is in the opt-in
-  `ReadyToRun` category; not required here since no Dockerfile changes).
+- **The red releases that deployed anyway:**
+  - v0.7.14 (2026-11-19), v0.7.15 and v0.7.16 (2026-12-04): each release run was **red** (both
+    arm64 smoke legs), had no GitHub Release, and production ran it anyway. 0.7.15 showed in the
+    footer, and tag `0.7.16` exists on GHCR.
+  - v0.7.17 and v0.7.18 released green after #137.
+- **Why.** `release.yml`'s `image` job builds with `push: true` and
+  `tags: ${{ steps.meta.outputs.tags }}` (step `Build and push`, :130-146). So `X.Y.Z`, `X.Y` and
+  `latest` exist on GHCR before `smoke` (:226) starts.
+  - The flux repo's ImagePolicies (`~/sites/flux/bootstrap/apps/crawford-dev-images.yaml`, semver
+    `>=0.6.9` on the GHCR tags) commit any new stable tag into `~/sites/crawford.dev` within about
+    7 minutes.
+  - `smoke` gates only the `release` job (`needs` at :326).
+- **GHCR shows it.** `gh api '/users/stevedcc/packages/container/croft-api/versions?per_page=15'`:
+  - version `1697692737`, created 12:35:31Z with tags `0.7.15,0.7,latest`, before the smoke legs
+    ran;
+  - the test run of #137's branch (12:58:17Z) shows `ci-test-288484e` the same way, so the test
+    path tags before smoke too;
+  - each run also leaves untagged versions (the two platform manifests and the signature or
+    attestation artifacts) and one `sha256-<hex>` tag. That tag is the referrers fallback that
+    cosign and attest push because GHCR has no referrers API. It is not semver, so no ImagePolicy
+    selects it.
+- **The k8s base follows the git tag.**
+  - `~/sites/flux/bootstrap/apps/crawford-dev.yaml`: GitRepository `croft` has
+    `ref: semver: ">=0.6.8"`, and its `k8s/` folder is included into the site as `./croft`.
+  - The base names images only as `croft-api` and `croft-web` (`k8s/api-deployment.yaml:80,132`,
+    `k8s/web-deployment.yaml:90,117`). The site's `images:` block (`newTag`, which image
+    automation sets) supplies the version.
+  - `auto-release.yml` step `Tag and push` (:152) pushes the git tag **before** step
+    `Dispatch the release` (:168). A hand-made release is a pushed tag too.
+  - **So a red release N rolls base N onto images N-1** and leaves that untested pair running
+    until the next green release. A base that adds an env var, a probe path or an init-container
+    argument the old image doesn't know breaks the pods. Item 2 gates the base too.
+- **No repository test reads `release.yml`.**
+  `grep -rn 'release\.yml\|\.github' tests/ --include=*.cs` finds only a comment in
+  `tests/Croft.Api.Tests/ReadyToRunPublishTests.cs:85`, and that test reads the Dockerfiles.
+- **`WorkaroundRegisterTests` scans only `src`, `tests`, `k8s` and `dev`**
+  (`ScannedRoots`, plus the root `*.props`/`*.targets`). **Ruling:** nothing in this brief is a
+  workaround register entry.
+  - The marker guard and the digest pre-check are fail-closed checks of our own invariants. They
+    compensate for no library defect: an `imagetools` that re-wrote the index would be a
+    legitimate tool behaviour that we refuse.
+  - Comments in `release.yml` document them (item 3).
+  - Don't add a `docs/workarounds.md` entry, because a marker under `.github/` can't be found by
+    the test.
 
-## Item 1: images are tagged only after every smoke leg passed
+## Item 1: images are tagged only after every smoke leg passed, and only as the tested digest
+
+Job graph after this item:
+
+```
+version → image (api, web) → smoke (4 legs) → tag (one job, both images) → release
+```
+
+`base` (item 2) also hangs off `tag`.
 
 ### 1a. `image` pushes by digest only
 
-In the `Build and push` step (docker/build-push-action v7.4.0, keep the pin):
+In step `Build and push` (docker/build-push-action v7.4.0; keep the pin):
 - remove `push: true` and `tags:`;
 - add `outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true`.
 
-Why both removals: the action documents `push` as "a shorthand for `--output=type=registry`"
-(README at v7.4.0, inputs table), so keeping it next to `outputs` adds a second, tag-pushing
-exporter; and with `push-by-digest=true` the image exporter pushes "without name" (docs:
-build/exporters/image-registry, `push-by-digest` row), so tags would be meaningless there anyway.
-Keep `platforms`, `provenance: false`, `sbom: false`, `build-args`, `labels`, `annotations`
-(index-level annotations stay: `DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index`). The
-two-platform build still produces one OCI index; `steps.build.outputs.digest` is its digest.
+Both removals are needed:
+- The action documents `push` as "a shorthand for `--output=type=registry`" (`action.yml` at
+  v7.4.0). It is passed as a separate `--push`, so it would add a second exporter that pushes tags.
+- BuildKit refuses a tagged ref with `push-by-digest` ("can't push tagged ref %s by digest",
+  `util/push/push.go`). The exporter docs describe `push-by-digest` as "Push image without name"
+  (docs.docker.com/build/exporters/image-registry).
 
-Keep the `meta` step unchanged: its `tags` output is now the list the `tag` job applies, and its
+Keep `platforms`, `provenance: false`, `sbom: false`, `build-args`, `labels` and `annotations`.
+Index-level annotations stay (`DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index`) and survive the
+carbon copy in 1d. `steps.build.outputs.digest` is the **index** digest: BuildKit's
+`containerimage.digest` is the top-level descriptor. The platform check in 1b proves it on every
+run.
+
+Keep the `meta` step unchanged. Its `tags` output is now the list that `tag` applies, and its
 `version` output still names the bundle and the `.tsv` row.
 
-### 1b. The checks read the digest
+### 1b. The image job's checks read the digest
 
-- `Check the pushed index and its signature`: `docker manifest inspect "$IMAGE@$DIGEST"` instead
-  of `"$IMAGE:$VERSION"` (there is no tag yet), and the error message names `$IMAGE@$DIGEST`. The
-  platform check (`linux/amd64,linux/arm64`) and `cosign verify "$IMAGE@$DIGEST"` stay as they are.
-- `Attest build provenance`, `Keep the provenance bundle`, `Sign (keyless)` are unchanged (they
-  already work on the digest).
-- `Record the digest`: keep `digest/<image>.tsv` exactly as it is (`image<TAB>version<TAB>digest`;
-  `smoke` and `release` read it with `read -r image version digest`), and also write
-  `digest/<image>.tags` with `printf '%s\n' "$TAGS"` where `TAGS: ${{ steps.meta.outputs.tags }}`
-  (one full reference per line, e.g. `ghcr.io/stevedcc/croft-api:0.7.16`). Change the step summary
-  heading to `### $IMAGE@$DIGEST (to be tagged $VERSION after smoke)`. Upload both files in the same
-  `digest-<image>` artifact (`path: digest/${{ matrix.image }}.*`, `if-no-files-found: error`). The
-  `release` job's `cat digest/api.tsv digest/web.tsv` is unaffected by the extra files.
+- **Step `Check the pushed index and its signature`:** `docker manifest inspect "$IMAGE@$DIGEST"`
+  instead of `"$IMAGE:$VERSION"`, because no tag exists yet. The error message names
+  `$IMAGE@$DIGEST`. The platform check (`linux/amd64,linux/arm64`) and
+  `cosign verify "$IMAGE@$DIGEST"` stay.
+- **Unchanged:** `Attest build provenance`, `Keep the provenance bundle` and `Sign (keyless)`.
+  They already work on the digest.
+- **Step `Record the digest`:**
+  - keep `digest/<image>.tsv` exactly as it is (`image<TAB>version<TAB>digest`). `smoke`, `tag`
+    and `release` read it with `read -r image version digest`;
+  - also write `digest/<image>.tags` with `printf '%s\n' "$TAGS"`, where
+    `TAGS: ${{ steps.meta.outputs.tags }}`. That is one full reference per line, for example
+    `ghcr.io/stevedcc/croft-api:0.7.19`;
+  - change the step summary heading to `### $IMAGE@$DIGEST (tagged $VERSION after smoke)`.
+- **Upload both files in the same `digest-<image>` artifact:**
+  - `path: digest/${{ matrix.image }}.*`, with `if-no-files-found: error`;
+  - `overwrite: true` on this upload and on the provenance upload. Then a re-run of an `image` leg
+    that failed after its first upload replaces the artifact instead of failing with "already
+    exists" (GLM F15);
+  - the `release` job's `cat digest/api.tsv digest/web.tsv` ignores the extra files.
 
-`smoke` is unchanged: it already runs `$image@$digest` from the artifact.
+### 1c. Each smoke leg records that it passed
 
-### 1c. A new `tag` job
+The `smoke` job keeps running `$image@$digest` from the artifact. Changes:
 
-After `smoke`, before `release`:
+- **A marker upload as the leg's LAST step.** It runs only when everything before it succeeded, so
+  a failed leg uploads nothing:
+  - first `printf '%s\n' "$digest" > "smoke/$APP-$ARCH.digest"` (read `digest` from the `.tsv`
+    again, or write it to `$GITHUB_ENV` in the probe step);
+  - then actions/upload-artifact (same pin) with `name: smoke-${{ matrix.image }}-${{ matrix.arch }}`,
+    `path: smoke/`, `if-no-files-found: error`, `overwrite: true` and `retention-days: 7`.
+  - Why (MiMo F1, GLM F4): GitHub lets anyone with write access re-run a single job, and "jobs that
+    aren't included keep their outputs from the previous attempt". Whether a re-run `tag` would be
+    skipped again because the attempt-1 `smoke` failed is not documented. The `needs:` graph alone
+    is therefore not the gate: the markers are, and `tag` checks them (1d).
+- **The probe step's `--platform` comment** (#137 review note): replace the current two comment
+  lines with the precise mechanism.
+  - Without `--platform`, `docker image inspect` of a multi-platform reference picks the **host's**
+    platform entry of the index (moby `daemon/containerd`, the platform matcher). On an amd64
+    runner, after an arm64-only pull, that entry's config isn't in the local store, so the format
+    prints empty fields: `/`.
+  - That is why the amd64 legs passed and only the arm64 legs failed.
+- **Next to `runs-on: ubuntu-latest` of `smoke`**, add a comment: `docker image inspect --platform`
+  needs API 1.49, that is Docker ≥ 28.1 (docs.docker.com/reference/cli/docker/image/inspect, "API
+  1.49+"). `ubuntu-24.04` ships 28.0.4, so don't pin this job to it; `ubuntu-latest` (26.04) has
+  29.x.
+
+### 1d. A new `tag` job: one job, both images, fail closed
 
 ```yaml
-  # Adds the tags only to the digest every smoke leg ran. `needs: smoke` waits for all four matrix
-  # legs and is skipped unless all succeeded; the image job's index/platform/signature check is
-  # part of `image`. Nothing on GHCR carries a tag (so nothing deploys) before this job runs.
+  # Tags only the digests every smoke leg ran, and only as those exact digests. Nothing on GHCR
+  # carries a tag (so Flux deploys nothing) before this job. `needs: smoke` waits for all four legs,
+  # but a single job can be re-run on its own, so the job also checks the four smoke markers.
+  # One job for both images keeps the window in which croft-api and croft-web differ short.
+  # On the test path the run ends here (no Release); `base` (item 2) follows on both paths.
   tag:
-    name: Tag (${{ matrix.image }})
+    name: Tag
     needs: [image, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       packages: write
-    strategy:
-      matrix:
-        image: [api, web]
-    steps:
-      - Download the digest (actions/download-artifact, same pin, name digest-${{ matrix.image }}, path digest)
-      - Set up Buildx (docker/setup-buildx-action, same pin)
-      - Log in to GHCR (docker/login-action, same pin)
-      - name: Tag the tested digest
-        run: (below)
 ```
 
-The script, fail closed:
+**Steps.** Use the same pins as the rest of the file:
+1. download-artifact with `pattern: digest-*`, `path: digest` and `merge-multiple: true`;
+2. download-artifact with `pattern: smoke-*`, `path: smoke` and `merge-multiple: true`;
+3. Set up Buildx;
+4. Log in to GHCR;
+5. `Tag the tested digests`, with `set -euo pipefail` and the script below.
 
 ```bash
-IFS=$'\t' read -r image version digest < "digest/$APP.tsv"
-mapfile -t tags < "digest/$APP.tags"
-(( ${#tags[@]} > 0 )) || { echo "::error::no tags recorded for $image"; exit 1; }
-args=()
-for t in "${tags[@]}"; do
-  [[ "$t" == "$image:"* ]] || { echo "::error::tag '$t' is not a tag of $image"; exit 1; }
-  args+=(--tag "$t")
+# 1. Every leg passed for exactly the digest recorded in this attempt (fail closed).
+for app in api web; do
+  IFS=$'\t' read -r image version digest < "digest/$app.tsv"
+  for arch in amd64 arm64; do
+    marker="smoke/$app-$arch.digest"
+    [[ -f "$marker" ]] || { echo "::error::no passing smoke leg for $app/$arch"; exit 1; }
+    [[ "$(cat "$marker")" == "$digest" ]] || { echo "::error::smoke $app/$arch ran $(cat "$marker"), not $digest"; exit 1; }
+  done
 done
-docker buildx imagetools create "${args[@]}" "$image@$digest"
-for t in "${tags[@]}"; do
-  got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
-  echo "$t -> $got"
-  if [[ "$got" != "$digest" ]]; then
-    echo "::error::$t points at $got, not the smoke-tested $digest"
-    exit 1
-  fi
+
+# 2. Before any push: what imagetools would publish must be the tested bytes, for both images.
+for app in api web; do
+  IFS=$'\t' read -r image version digest < "digest/$app.tsv"
+  mapfile -t tags < "digest/$app.tags"
+  (( ${#tags[@]} > 0 )) || { echo "::error::no tags recorded for $image"; exit 1; }
+  for t in "${tags[@]}"; do
+    [[ "$t" == "$image:"* ]] || { echo "::error::'$t' is not a tag of $image"; exit 1; }
+  done
+  would_be="sha256:$(docker buildx imagetools create --dry-run --tag "${tags[0]}" "$image@$digest" | head -c -1 | sha256sum | cut -d' ' -f1)"
+  [[ "$would_be" == "$digest" ]] || { echo "::error::imagetools would publish $would_be for $image, not the tested $digest"; exit 1; }
+done
+
+# 3. Push the tags, then read every one back.
+for app in api web; do
+  IFS=$'\t' read -r image version digest < "digest/$app.tsv"
+  mapfile -t tags < "digest/$app.tags"
+  args=(); for t in "${tags[@]}"; do args+=(--tag "$t"); done
+  docker buildx imagetools create "${args[@]}" "$image@$digest"
+  for t in "${tags[@]}"; do
+    got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
+    echo "$t -> $got"
+    [[ "$got" == "$digest" ]] || { echo "::error::$t points at $got, not the tested $digest"; exit 1; }
+  done
 done
 ```
 
-with `env: APP: ${{ matrix.image }}`. Then a step summary line per tag (`### $t` + the digest).
+Then write a step summary line per tag. Also print `docker buildx version` in the log: the CLI
+floats with the runner image, and the pre-check is what makes that safe.
 
-**Why `imagetools create` with one source keeps the digest** (cite this in the commit message):
-- Docs (docs.docker.com/reference/cli/docker/buildx/imagetools/create/): "If only one source is
+**Why one source keeps the digest, and why the pre-check is exact** (cite in the commit message;
+docker/buildx at tag **v0.39.1**, the version on `ubuntu-latest` today):
+- **Docs** (docs.docker.com/reference/cli/docker/buildx/imagetools/create/): "If only one source is
   specified and that source is a manifest list or image index, create performs a carbon copy."
-- Source (docker/buildx `util/imagetools/create.go`, `combine`): `// on single source, return
-  original bytes` / `if len(srcs) == 1 && len(ann) == 0 {` … `case
-  images.MediaTypeDockerSchema2ManifestList, ocispecs.MediaTypeImageIndex:` … `return dts[0],
-  srcs[0].Desc, srcMap, nil`; then `filterPlatforms` with no `--platform` matches every manifest
-  and returns the bytes unchanged (`// all platforms matched, no need to rewrite index`) unless it
-  pulls in a BuildKit attestation manifest (`application/vnd.docker.attestation.manifest.v1+json`)
-  as a referrer of a platform manifest, which this build has none of (`provenance: false`,
-  `sbom: false`; our attestation's subject is the index).
-- So: no `--annotation`, no `--platform`, exactly one source, or the digest changes. The
-  inspect loop above is the tripwire in case a future buildx changes that; if it fires, the tag
-  already points at a re-written index of the same tested platform manifests (no untested code
-  deploys), but the signature and attestation no longer match the tag's digest: the job fails and
-  the run is red, which is what we want.
+- **Source, `util/imagetools/create.go`, `combine`:** `// on single source, return original bytes`
+  / `if len(srcs) == 1 && len(ann) == 0 {` … `case images.MediaTypeDockerSchema2ManifestList,
+  ocispecs.MediaTypeImageIndex:` … `return dts[0], srcs[0].Desc, srcMap, nil`.
+- **Source, `filterPlatforms`:** with no `--platform` it returns the bytes unchanged
+  (`// all platforms matched, no need to rewrite index`). The one exception is when it pulls in a
+  BuildKit attestation manifest (`application/vnd.docker.attestation.manifest.v1+json`) as a
+  referrer of a platform manifest. This build has none (`provenance: false`, `sbom: false`). Our
+  attestation's subject is the index, and live, the platform manifests have neither referrers nor a
+  fallback tag.
+- **The pre-check:** `commands/imagetools/create.go` handles `--dry-run` with `fmt.Printf("%s\n", dt)`
+  and returns before any push. These are exactly the bytes a real create pushes, plus one newline,
+  so `head -c -1 | sha256sum` is the digest it would publish.
+- **So the rules are:** exactly one source, no `--annotation`, no `--platform`. Any change in
+  buildx now fails the job **before** a tag exists (GLM F1, MiMo F2). The read-back loop stays as a
+  second check.
+- **The residual, stated honestly:** if a push itself fails half-way (a registry error between two
+  tags), some tags may exist. Each of them points at the tested, signed digest: the pre-check
+  passed, and every tag gets the same bytes.
 
-### 1d. `release` needs `tag`
+### 1e. `release` needs `tag`
 
-`needs: [image, smoke, tag]`; nothing else in the job changes. The test path has no `release`
-job (its `if:` is a `v*` ref), so there the run ends with `tag`.
+`needs: [image, smoke, tag]`; nothing else in the job changes.
+- `release` deploys nothing (Flux reads tags and branches, not Releases), so it gets no extra guard.
+  The markers guard `tag`, and item 2 guards `base` (MiMo F1, partly declined for `release` for
+  that reason).
+- `gh release create` is not re-run-safe: it fails if the Release exists. That doesn't block
+  deployment because `base` no longer waits for `release` (item 2).
 
 ### Evidence for item 1 (commit message)
 
-1. **Green test path:** push, dispatch on `brief/20b`, wait for the run. Quote:
-   - `gh run view <id> --repo stevedcc/croft --json jobs --jq '.jobs[] | [.name, .conclusion,
-     .startedAt, .completedAt] | @tsv'`: both `Tag` jobs started after the last of the four
-     `Smoke` jobs completed.
-   - For both packages (`croft-api`, `croft-web`): `gh api
-     '/users/stevedcc/packages/container/croft-<x>/versions?per_page=30' --jq '.[] |
-     select(.metadata.container.tags | index("ci-test-<sha7>")) | [.name, .created_at,
-     .updated_at] | @tsv'`: `.name` equals the digest in the run's `digest-<x>` artifact / step
-     summary, and that version's `created_at` is before the smoke legs (pushed by digest), while
-     the tag appeared at the `Tag` job (if GHCR's `updated_at` doesn't move on tagging, say so; the
-     job table plus the break-it-once below is the proof).
-   - `cosign verify ghcr.io/stevedcc/croft-api:ci-test-<sha7> --certificate-identity-regexp
-     '^https://github\.com/stevedcc/croft/\.github/workflows/release\.yml@refs/'
-     --certificate-oidc-issuer https://token.actions.githubusercontent.com` and `gh attestation
-     verify oci://ghcr.io/stevedcc/croft-api:ci-test-<sha7> --repo stevedcc/croft` both pass (the
-     tag resolves to the signed, attested digest). Same for `croft-web`.
-2. **Break-it-once:** a throwaway commit on `brief/20b` that sets the Smoke step's
-   `EXPECTED_VERSION: ${{ needs.version.outputs.app }}-broken`; push, dispatch. Quote: all four
-   `Smoke` legs `failure` ("the image reports version …"), both `Tag` jobs `skipped`; for both
-   packages no version carries `ci-test-<that sha7>` (`gh api … --jq '[.[] |
-   select(.metadata.container.tags | index("ci-test-<sha7>"))] | length'` → `0`), while the
-   untagged index whose `.name` is that run's recorded digest exists (`select(.name ==
-   "<digest>") | .metadata.container.tags` → `[]`, or only a `sha256-…` referrers tag). Then
-   `git revert` the throwaway commit (keep both in history so the cited sha stays reachable) and
-   make the green run of step 1 on the revert or a later commit.
+Use `--paginate` on every `gh api …/versions` call: a run leaves about five versions per image, so
+one page can miss the digest (GLM F14). `<sha7>` is the dispatched commit's short sha.
 
-## Item 2: the k8s base follows a `released` branch that only a green release moves
+**1. Green test path.** Push your item-1 commit and dispatch. Quote:
+- the job table from
+  `gh run view <id> --repo stevedcc/croft --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`.
+  `Tag` must start after the last of the four `Smoke` legs completed;
+- for both `croft-api` and `croft-web`:
+  `gh api --paginate '/users/stevedcc/packages/container/croft-<x>/versions' --jq '.[] | select(.metadata.container.tags | index("ci-test-<sha7>")) | [.name, .created_at, .updated_at] | @tsv'`.
+  `.name` must equal the digest in the run's `digest-<x>` artifact and step summary, and
+  `created_at` must be before the smoke legs, because the version was pushed by digest. If
+  `updated_at` doesn't move on tagging, say so;
+- `cosign verify ghcr.io/stevedcc/croft-<x>:ci-test-<sha7> --certificate-identity-regexp '^https://github\.com/stevedcc/croft/\.github/workflows/release\.yml@refs/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
+  and `gh attestation verify oci://ghcr.io/stevedcc/croft-<x>:ci-test-<sha7> --repo stevedcc/croft`
+  both pass for both images;
+- the `docker buildx version` line from the `Tag` log.
 
-Minimal gate for the base: release.yml moves a branch `released` to the release commit once the
-GitHub Release exists; the owner points the flux repo's `croft` GitRepository at
-`ref.branch: released` instead of the semver tag ref. Moving git tags from a workflow is not an
-option (the `protect release tags` ruleset forbids `update` on `refs/tags/v*`), and a non-`v`
-"verified" tag can't be selected by Flux's semver ref. A branch can, and the existing rulesets
-cover `~DEFAULT_BRANCH` only, so `GITHUB_TOKEN` with `contents: write` may create and fast-forward
-it.
+**2. Break-it-once A: a red smoke, a lone `tag` re-run, then the flake recovery** (MiMo F7a, F7b).
+- **The throwaway commit** sets the probe step's
+  `EXPECTED_VERSION: ${{ github.run_attempt == 1 && format('{0}-broken', needs.version.outputs.app) || needs.version.outputs.app }}`.
+  Dispatch it.
+- **Attempt 1:** all four `Smoke` legs fail ("the image reports version …") and `Tag` is skipped.
+  For both packages, no version carries `ci-test-<sha7>`:
+  `gh api --paginate … --jq '[.[] | select(.metadata.container.tags | index("ci-test-<sha7>"))] | length'`
+  gives `0`. The untagged index named after the recorded digest exists
+  (`select(.name == "<digest>") | .metadata.container.tags` gives `[]` or only a `sha256-…` tag).
+- **Attempt 2:** re-run **only** `Tag`
+  (`gh run rerun <id> --job <Tag's databaseId from gh run view --json jobs>`). Quote what GitHub
+  does, skipped or run. If it ran, the marker check must refuse ("no passing smoke leg"). Either
+  way, `ci-test-<sha7>` is still absent.
+- **Attempt 3:** `gh run rerun <id> --failed`. The smoke legs pass (attempt ≠ 1), and `Tag` tags
+  **the same digest** as attempt 1: quote the `.tsv` digest from both attempts and the tag's
+  `.name`. This proves the README's flake-recovery promise.
+- **Revert** the throwaway commit with `git revert`, keeping both in history so the cited sha stays
+  reachable.
 
-New job at the end of `release.yml`:
+**3. Break-it-once B: the graph alone does not gate** (MiMo F7b).
+- **The throwaway commit** sets `tag`'s `needs: [image]` (smoke not awaited) and
+  `EXPECTED_VERSION: ${{ needs.version.outputs.app }}-broken`. Dispatch it.
+- **Expected:** `Tag` runs and fails on the marker check ("no passing smoke leg …"), whether it
+  started before or after the legs failed. No `ci-test-<sha7>` tag exists.
+- **Revert** the throwaway commit.
+
+**4. Break-it-once C: the pre-check refuses a re-written index** (GLM F13).
+- **The throwaway commit** adds `--annotation 'index:org.croft.break=1'` to **both** the `--dry-run`
+  and the real `create` in step 3 of the script. An annotation forces buildx off the carbon-copy
+  path. Smoke stays healthy. Dispatch it.
+- **Expected:** `Tag` fails with "imagetools would publish sha256:… not the tested …", and no
+  `ci-test-<sha7>` tag exists for either image.
+- **Revert** the throwaway commit.
+
+**5. actionlint** on all workflows, before and after (GLM F12). Run it the way brief 18b did: `go
+run github.com/rhysd/actionlint/cmd/actionlint@<a version at least two weeks old>`, or the release
+binary in the scratch directory with its checksum verified. No container with a bind mount
+(AGENTS.md "Containers"). Also run `shellcheck` on the `tag` script if it is installed; say so if it
+isn't.
+
+## Item 2: the k8s base follows a branch that only a tested, tagged release moves
+
+The flux repo's `croft` GitRepository will follow `ref.branch: released` instead of
+`semver: ">=0.6.8"` (owner actions 1-2). Release.yml moves that branch, forward only, once both
+images carry the release's tags.
+
+**Alternatives considered:**
+- **Moving a git tag:** the `protect release tags` ruleset forbids `update` on `refs/tags/v*`.
+- **A non-`v` "verified" tag:** Flux's semver ref can't select it. A moving non-`v` tag with
+  `ref.tag` would work in Flux, but a moving tag is worse practice than a branch.
+- **Creating `vX.Y.Z` at the end of a green run:** this would redesign the trigger and
+  `auto-release.yml`.
+
+**Why a branch works:** the branch rulesets cover only `~DEFAULT_BRANCH`, so `GITHUB_TOKEN` with
+`contents: write` may create and fast-forward `released`.
+
+**Open risk the implementer must test, not assume** (coordinator fact 4): GitHub may refuse a ref
+update from `GITHUB_TOKEN` that brings in workflow-file changes ("refusing to allow a GitHub App to
+create or update workflow … without `workflows` permission"). `GITHUB_TOKEN` can't hold that
+permission.
+- **Evidence it may be fine:** bot-created **tags** at workflow-changing commits worked: v0.7.10
+  (`codeql.yml`, `scorecard.yml`), v0.7.11 (`release.yml`), v0.7.18 (`codeql.yml`,
+  `scorecard.yml`).
+- **Unknown:** whether a **branch** fast-forward over such commits is refused. Evidence step 2
+  tests exactly that. **If GitHub refuses, stop and report (rule 8)**: do not switch to a token,
+  another API or a tag on your own. The owner decides (owner action 4).
+
+**The job.** It runs on both paths (GLM F8), so the script runs before production depends on it.
+The test path moves the throwaway branch `ci-test-released`. It needs `tag`, not `release` (GLM
+F2): a Release-API failure must not leave images N on base N-1. Images go first, because an old
+base with a new image only delays a rollout, while a new base with old images breaks the pods it
+replaced.
 
 ```yaml
-  # The k8s base for production (the flux repo's `croft` GitRepository follows this branch). Moves
-  # only after the images are tagged and the Release exists, only for stable tags, and only forward.
+  # The k8s base for production: the flux repo's `croft` GitRepository follows `released`.
+  # Moves only after both images carry this run's tags (checked here, not trusted from `needs`),
+  # only forward, and only for stable tags; the test path moves `ci-test-released` instead.
   base:
     name: Move the released branch
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
-    needs: [release]
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') || !contains(github.ref_name, '-') }}
+    needs: [tag]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      packages: read
+    env:
+      BRANCH: ${{ startsWith(github.ref, 'refs/tags/v') && 'released' || 'ci-test-released' }}
 ```
 
-One step (`GH_TOKEN: ${{ github.token }}`), using the REST API, no checkout:
-- `current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/released" --jq .object.sha)`; on a
-  404, create it: `gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/released
-  -f sha="$GITHUB_SHA"` and stop. Any other error fails the job (don't treat every failure as
-  "missing": check the status, e.g. `gh api … 2>err` and `grep -q 'HTTP 404' err`).
-- `status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$GITHUB_SHA" --jq .status)`:
-  `identical` → notice, done; `ahead` → `gh api -X PATCH
-  "repos/$GITHUB_REPOSITORY/git/refs/heads/released" -f sha="$GITHUB_SHA" -F force=false`;
-  `behind` → `::notice::` "an older release finished after a newer one; released stays at
-  $current", done; `diverged` → `::error::`, exit 1 (releases are commits of linear `main`, so
-  this means something is wrong).
-- Step summary: `released: <old> -> <new> ($GITHUB_REF_NAME)`.
+The `if:` skips prerelease tags only: a stable tag or a branch runs.
 
-`$GITHUB_SHA` is the tagged commit both for a pushed tag and for a dispatch on a tag ref (the
-existing `release` job relies on the same ref).
+**Steps:** download-artifact `digest-*` (merge-multiple), then Set up Buildx, then Log in to GHCR,
+then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail`. The script:
+- **Guard (MiMo F1).** For `api` and `web`, read `digest/<app>.tsv` and `digest/<app>.tags`. Every
+  tag must resolve to the recorded digest
+  (`docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest`);
+  otherwise `::error::` and exit 1. A lone re-run of `base` after a red `tag` therefore moves
+  nothing.
+- **The target commit.**
+  - On a tag: `target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)`.
+    This peels an annotated tag to its commit; don't rely on `GITHUB_SHA`'s meaning for tag refs
+    (GLM F11).
+  - On a branch: `target=$GITHUB_SHA`, the commit the run built (the branch may have moved since).
+- **Up to 3 attempts, then a race is an error** (MiMo F5, GLM F9):
+  1. `current=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/heads/$BRANCH" | cut -f1)`.
+     The repo is public. Empty output with exit 0 means the branch is missing, and a non-zero exit
+     fails the job. No error-text sniffing.
+  2. **Missing:** `gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$target"`.
+     On success, done. On failure, start the next attempt: someone else created it, so compare
+     against theirs.
+  3. **Present:**
+     `status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$target" --jq .status)`.
+     - `identical` → notice, done.
+     - `ahead` →
+       `gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$target" -F force=false`.
+       This is fast-forward only. On success, done; on failure, start the next attempt.
+     - `behind` → `::notice::` "an older release finished after a newer one; $BRANCH stays at
+       $current", done.
+     - `diverged` → `::error::`, exit 1. Releases are commits of linear `main`, so this means
+       something is wrong.
+  4. After 3 attempts without success → `::error::`, exit 1. Quote the last `gh api` error in the
+     log: if it names the `workflows` permission, that is the open risk above.
+- **Step summary:** `$BRANCH: <old> -> <new> ($GITHUB_REF_NAME)`.
 
-**Evidence:** this job runs only on a stable tag, which you may not create. Show the YAML parses
-(`python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' .github/workflows/release.yml`)
-and the job graph (`yq '.jobs | to_entries[] | [.key, (.value.needs // [])]' …` or python), and
-walk the script against the live API read-only: run the `compare` call by hand for
-`v0.7.13...v0.7.15` (`ahead`) and `v0.7.15...v0.7.13` (`behind`) and quote the statuses. Say in
-the commit message that the first stable release after merge creates the branch and the
-orchestrator checks it (`gh api repos/stevedcc/croft/git/ref/heads/released --jq .object.sha`
-equals `git rev-parse vX.Y.Z^{commit}`).
+### Evidence for item 2 (commit message)
+
+1. **The first dispatch after this commit creates `ci-test-released`.** Quote `base`'s log and
+   `git ls-remote origin refs/heads/ci-test-released`, whose sha equals the dispatched commit.
+2. **The fast-forward over a workflow change.** Make a throwaway commit **that changes
+   `release.yml`** (break-it-once D, below), revert it, and dispatch on the revert.
+   - `base` must fast-forward `ci-test-released` across commits that changed
+     `.github/workflows/release.yml`. Quote the `compare` status `ahead` and the new sha.
+   - If GitHub refuses with the `workflows` permission message, stop and report with the run URL.
+3. **Break-it-once D: the guard refuses untagged images.**
+   - **The throwaway commit** sets `base`'s `needs: [image]` and makes smoke fail
+     (`EXPECTED_VERSION: …-broken`), so `tag` never runs. Dispatch it.
+   - **Expected:** `base` fails on "does not resolve to the recorded digest" (or the tag is
+     missing), and `ci-test-released` doesn't move: quote `git ls-remote` before and after.
+   - **Revert** the throwaway commit. The dispatch on the revert is step 2.
+4. **The `behind` and `ahead` paths against the live API, read-only:** run `compare` by hand for
+   `v0.7.13...v0.7.15` (`ahead`) and `v0.7.15...v0.7.13` (`behind`) and quote the statuses.
+5. **actionlint** again.
+6. **Finally:** delete `ci-test-released`.
+7. **The stable path is verified by the orchestrator at the next stable release:**
+   `git ls-remote origin refs/heads/released` must equal `git rev-parse vX.Y.Z^{commit}`. Say
+   that in the commit message.
 
 ## Item 3: docs
 
-- `release.yml` header comment: images are pushed by digest, smoke-tested, then tagged; a red
-  run tags nothing and moves nothing; the `released` branch.
-- README "Releases":
-  - the "Before anything is released" sentence becomes literally true: say that no tag (`X.Y.Z`,
-    `X.Y`, `latest`, `ci-test-<sha>`) exists on GHCR until every smoke leg passed, so Flux deploys
-    nothing from a red run; a red run leaves an untagged index on GHCR (harmless, GHCR keeps it; no
-    clean-up).
-  - **A red release:** its `vX.Y.Z` git tag stays (the ruleset protects it) but ships nothing. If
-    the failure was a flake, re-run the failed jobs (the `tag` job then tags the same tested
-    digest); otherwise fix it on `main` and release the next patch (auto-release counts from the
-    highest git tag, so the red version number is simply skipped).
-  - the `released` branch: what moves it and that the k8s base for production follows it; "hold a
-    version" now means suspending the ImageUpdateAutomation and pinning the GitRepository.
-  - the test path paragraph: `ci-test-<short sha>` too appears only after its smoke legs passed.
-- AGENTS.md points at README "Releases" already; no change there.
+**The `release.yml` header comment.** State what runs when, and what a failure means (MiMo F3, GLM
+F5):
+- **Order:** images are pushed by digest, smoke-tested, then tagged, and then `release` and `base`
+  run.
+- **Nothing is tagged on GHCR, and `released` doesn't move, before every smoke leg passed for that
+  digest.** A smoke or `tag` failure therefore ships nothing.
+- **A failure after `tag`** (`release` or `base`) leaves tested, signed images deployed, so the run
+  is red with the release live. Repair it with "Re-run failed jobs".
+- **Why `tag` is one job, why it checks the markers, and why it runs the dry-run pre-check:** say it
+  in one line each.
+
+**README "Releases":**
+- **Rewrite the "Before anything is released" sentence:** no tag (`X.Y.Z`, `X.Y`, `latest`,
+  `ci-test-<sha>`) exists on GHCR until every smoke leg passed, so Flux deploys nothing from a red
+  run. Add the post-`tag` case above.
+- **A red run leaves an untagged index on GHCR.** It is harmless, and there is no clean-up.
+- **A red release:**
+  - Its `vX.Y.Z` git tag stays, because the ruleset protects it.
+  - If the failure was a flake, use **Re-run failed jobs**: smoke runs again, and `tag` tags the
+    same tested digest. **Re-run all jobs** is always safe too: it rebuilds, so it makes a new
+    digest, which is smoke-tested again.
+  - Otherwise, fix it on `main` and release the next patch. `auto-release` counts from the highest
+    git tag, so the red version number is skipped.
+- **Never dispatch `release.yml` on a tag older than this change** (GLM F4). That tag's own workflow
+  file tags before smoke.
+- **The `released` branch:**
+  - what moves it, and that production's k8s base follows it **from the moment the flux repo points
+    at it** (MiMo F4);
+  - "hold a version" now means suspending the ImageUpdateAutomation and pinning the GitRepository
+    (`tag: vX.Y.Z`).
+- **`latest` and `X.Y`** follow whichever release's `tag` job finished last. Two releases running at
+  once can leave them on the older version (MiMo F6, GLM F6). Flux is unaffected: the ImagePolicy
+  picks the highest semver tag, and `released` only moves forward. There is no `concurrency:`
+  group, because a group keeps one pending run and would cancel a queued release.
+- **The test path paragraph:** `ci-test-<short sha>` too appears only after its smoke legs passed.
+
+AGENTS.md already points at README "Releases"; no change there.
 
 ## Finally
 
-API and Web suites once after the last change (`dev/with-suite-lock.sh dotnet test
-tests/Croft.Api.Tests --no-build`, same for `tests/Croft.Web.Tests`), summary lines in your report
-(nothing in `src/` changed; this shows the tree is still green). Then `requesting-code-review`.
-In the report, list the run URLs of item 1's two dispatches and the owner actions below.
+Run the API and Web suites once after the last change (`dev/with-suite-lock.sh dotnet test
+tests/Croft.Api.Tests --no-build`, same for `tests/Croft.Web.Tests`). Put the summary lines in your
+report: nothing in `src/` changed, and this shows the tree is still green. Then
+`requesting-code-review`.
+
+In the report, list:
+- every run URL with its attempt numbers;
+- whether `ci-test-released` was deleted;
+- the owner actions below.
 
 ## Owner actions (not the agent's; the orchestrator relays them)
 
-1. In the flux repo (`bootstrap/apps/crawford-dev.yaml`, GitRepository `croft`): after the first
-   green stable release has created `released`, change `spec.ref` from the semver range to
-   `branch: released`. Until then the base keeps following the git tag (today's behaviour).
-2. Optional: a ruleset on `refs/heads/released` with `deletion` and `non_fast_forward` (no
-   `update` rule, or the workflow can't move it).
-3. crawford.dev repo: its README ("A Croft release deploys itself") and `kustomization.yaml`'s
-   comment on `croft` describe the base ref; `fetch-croft-base.sh` takes a tag (for a local diff,
-   `released` is `https://github.com/stevedcc/croft/archive/refs/heads/released.tar.gz`).
+1. **Right after the merge:** create `released` at the commit of the newest stable tag, which is
+   what the base follows today (v0.7.18 now):
+   `gh api -X POST repos/stevedcc/croft/git/refs -f ref=refs/heads/released -f sha=$(git rev-parse vX.Y.Z^{commit})`.
+   Owner, or the orchestrator with the owner's yes. Otherwise a red first release after the merge
+   repeats the incident with nothing to switch to (GLM F3, MiMo F4).
+2. **Immediately after that,** in `~/sites/flux/bootstrap/apps/crawford-dev.yaml`, GitRepository
+   `croft`: replace `ref: semver: ">=0.6.8"` with `ref: branch: released`, and update its comments
+   (the header's "the base follows the tag by semver", and "To hold a version, replace this with
+   `tag: vX.Y.Z`", which stays true). Track this as a follow-up issue of the merge, not a footnote.
+3. **Recommended:** a ruleset on `refs/heads/released` with `deletion` and `non_fast_forward` only.
+   No `update`, `pull_request` or `required_status_checks` rule: any of those blocks the workflow
+   (GLM F10).
+4. **If item 2's evidence shows GitHub refusing the fast-forward** (no `workflows` permission for
+   `GITHUB_TOKEN`), decide between:
+   - a GitHub App or fine-grained token with `contents` and `workflows` write, as a secret for the
+     `base` job only;
+   - a moving non-`v` tag `released` with Flux `ref.tag`, if tags are not refused (bot tags at
+     workflow-changing commits have worked);
+   - moving tag creation to the end of a green release run, which redesigns `auto-release.yml`.
+5. **`~/sites/crawford.dev`:**
+   - its README ("A Croft release deploys itself") and `kustomization.yaml`'s comment on `croft`
+     describe the base ref;
+   - `fetch-croft-base.sh` takes a tag. For a local diff, the `released` base is
+     `https://github.com/stevedcc/croft/archive/refs/heads/released.tar.gz`.
 
 ## Out of scope
 
-- `auto-release.yml` (it still tags first and dispatches; the gate is in release.yml and the
-  `released` branch).
-- Cleaning up untagged GHCR versions (GHCR has no retention by default; storage for public
-  packages is free; a cleanup is a separate decision).
-- The arm64 smoke fix itself (`fix/smoke-platform-inspect`).
-- Dockerfiles, `src/`, cosign/attestation changes, any repository setting or ruleset.
+- `auto-release.yml`: it still tags first and dispatches. The gate is in release.yml and the
+  `released` branch.
+- Cleaning up untagged GHCR versions. GHCR has no retention by default and storage for public
+  packages is free; a clean-up is a separate decision.
+- Ordering `latest`/`X.Y` across concurrent releases: documented in item 3, not fixed.
+- Pinning buildx (`setup-buildx-action` `version:`). The dry-run pre-check makes a changed buildx
+  fail before any tag exists; a pin would add a Renovate-maintained version without adding safety.
+- Dockerfiles, `src/`, cosign/attestation changes, and any repository setting or ruleset.
