@@ -3,7 +3,8 @@
 Read AGENTS.md first and follow it. Load `migrate-dotnet10-to-dotnet11` (its EF Core 11 section)
 and `writing-dotnet11-code` before you touch C#. One commit per item, with explicit paths
 (`git commit -F <msg> -- <path>...`); TDD where there is behaviour to test, before/after evidence
-for everything else. Every suite goes through `dev/with-suite-lock.sh`.
+for everything else. Every suite goes through `dev/with-suite-lock.sh`, and you run every suite
+yourself, in the foreground (never through a subagent or in the background).
 
 **Where you work:** the worktree `~/RiderProjects/croft-pr124`, branch `local-124`. Its head is
 `5efa815`, a local merge of Renovate's PR #124 head `4a080c6` (`renovate/dotnet-platform`) with
@@ -18,7 +19,8 @@ Web suite checks it).
 **Owner-visible outcome:** nothing a reader or the admin sees changes. Production runs EF Core
 11.0.0, the Npgsql EF provider 11.0.0 and, through it, the **Npgsql 11.0.0** driver (a major, from
 10.0.3). One operator-visible change: Npgsql 11 names a pool's `db.client.connection.pool.name`
-metric tag after its Application Name (item 3).
+metric tag after its Application Name; only the read replica's pool sets one (item 3). The
+controller checked on 2026-12-04 that no dashboard in the deploy repos filters on that tag.
 
 ## Facts (checked 2026-12-04)
 
@@ -26,8 +28,9 @@ metric tag after its Application Name (item 3).
   `.Design`, `.Relational`, `.Tools`, `Microsoft.AspNetCore.DataProtection.EntityFrameworkCore`
   and `Npgsql.EntityFrameworkCore.PostgreSQL` from `11.0.0-rc.3(.26522.148)` to `11.0.0`,
   `Microsoft.Extensions.Http.Resilience` `11.0.0` → `11.0.1` and `Microsoft.NET.Test.Sdk`
-  `18.11.0` → `18.12.0` (also in `dev/screenshot-gate/{capture,compare}`, which have no lock files
-  and no EF or Npgsql reference). The PR regenerated all six `packages.lock.json` files.
+  `18.11.0` → `18.12.0` (also in `dev/screenshot-gate/{capture,compare}`, which are outside
+  `Croft.slnx`, have no lock files and no EF or Npgsql reference). The PR regenerated all six
+  `packages.lock.json` files; nothing beyond these packages and their transitives moved.
 - `dotnet-tools.json` already pins `dotnet-ef` `11.0.0` (`rollForward: false`): it matches the
   packages. (On `main` it has been ahead of the RC 3 packages since Renovate's `d16d655`.)
 - **The split family.** The RC 3 provider depended on Npgsql 10.0.3; the GA provider depends on
@@ -39,10 +42,12 @@ metric tag after its Application Name (item 3).
     resolves `Npgsql` **10.0.3** and compiles `MigrationRetry.cs`, `BackgroundJobLock.cs` and
     `CroftTelemetry.cs` against Npgsql 10, while the apps run them on 11.
   `Npgsql.OpenTelemetry` `11.0.0` is on NuGet (published 2026-11-20; depends on `Npgsql` `11.0.0`
-  and `OpenTelemetry.API` `1.20.1`, Croft has 1.21.0).
+  and `OpenTelemetry.API` `1.20.1`, Croft has 1.21.0). `Npgsql` 11.0.0 itself depends on
+  `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Logging.Abstractions`
+  11.0.0 (the DI package merged into it).
 - Why Renovate split it: `renovate.json5` groups `/^Npgsql\.EntityFrameworkCore/` with the .NET
   platform packages, but `Npgsql.OpenTelemetry` falls into the "NuGet packages" group, where 10→11
-  is a major (Dependency Dashboard approval). Renovate config is **out of scope** (owner question).
+  is a major (Dependency Dashboard approval). Fixing the grouping is follow-up **#141**, out of scope.
 - **PR #122** ("Update NuGet packages", `renovate/nuget-packages`, open, not automerging: it has
   minors) moves `Npgsql.OpenTelemetry` 10.0.3 → 10.0.4, among others. Reconciliation: this brief
   moves it to 11.0.0. When #124 merges first, Renovate rebases #122 on its next run and drops the
@@ -55,39 +60,55 @@ metric tag after its Application Name (item 3).
   `ASPNET_VERSION=11.0.0`, read with `skopeo inspect --config` on 2026-12-04), so W-082, W-088 and
   W-104 (the entries walked on every SDK or image update) are not part of this walk;
   `Category=Container` builds both images.
+- Connection strings: no `Multiplexing`, `Write Coalescing Buffer Threshold Bytes`,
+  `NpgsqlDataSource` or `AddNpgsqlDataSource` in `src`, `tests`, `k8s`, `dev`, `compose.yaml` or
+  `.env.example`; the controller checked on 2026-12-04 that no production connection string sets
+  the two removed keywords. The k8s base's primary string (`k8s/api-deployment.yaml:114`) sets no
+  Application Name.
 - Model drift, checked on `5efa815` (both report "No changes have been made to the model since the
   last migration.", exit 0); item 2 re-runs it after your change.
 - SDK: `global.json` `11.0.100`; `export DOTNET_ROOT=$HOME/dotnet PATH=$HOME/dotnet:$PATH` if
-  `dotnet --version` is not 11.0.1xx.
+  `dotnet --version` is not 11.0.1xx. `CI` must be unset in your shell (`unset CI`): with
+  `CI=true`, `Directory.Build.props` makes every restore a locked one and item 1's regeneration
+  fails.
 
 ## Item 1: Npgsql.OpenTelemetry 11.0.0, one Npgsql in every lock file
 
 1. `src/Croft.Shared/Croft.Shared.csproj:20`: `Version="10.0.3"` → `Version="11.0.0"`.
 2. Check every csproj for a Npgsql or EF package left behind:
    `git ls-files '*.csproj' | xargs grep -n 'Npgsql\|EntityFrameworkCore\|DataProtection'`.
-   Expected: no other change (the rest is 11.0.0 from PR #124). If you find one, move it too and
-   list it in the message.
+   Expected: no other change (the rest is 11.0.0 from PR #124). If you find one, stop and report.
 3. Regenerate the lock files the way this repo does: a local restore updates them
    (`Directory.Build.props:16-26`: only CI restores in locked mode):
-   `dotnet restore Croft.slnx`. Then prove they match: `dotnet restore Croft.slnx --locked-mode`
-   exits 0 (this is what CI's `CI=true` restore enforces).
-4. Evidence for the message, from the lock files: every one of the six resolves `Npgsql` 11.0.0 and
+   `unset CI; dotnet restore Croft.slnx`. Then prove they match:
+   `dotnet restore Croft.slnx --locked-mode` exits 0 (what CI's `CI=true` restore enforces).
+4. **Bound the lock diff.** `git diff -- '*packages.lock.json'` may change only these entries:
+   `Npgsql`, `Npgsql.OpenTelemetry`, the dependencies of the two (in `Croft.Shared`'s lock:
+   `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.Extensions.Logging.Abstractions`,
+   `OpenTelemetry.Api`, as Npgsql 11's and Npgsql.OpenTelemetry 11's nuspecs list them, and only to
+   versions already resolved in the apps' lock files), and the `croft.shared` project entry in the
+   five downstream lock files. Anything else (a new package, another version moving) is a stop and
+   report. Paste `git diff --stat` and the full diff of `src/Croft.Shared/packages.lock.json` in
+   the commit message.
+5. Evidence for the message: every one of the six lock files resolves `Npgsql` 11.0.0 and
    `Npgsql.OpenTelemetry` 11.0.0, and no package resolves to an `11.0.0-rc` version:
    ```bash
    for f in $(git ls-files '*packages.lock.json'); do python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["dependencies"]["net11.0"]; print(sys.argv[1], d["Npgsql"]["resolved"], d["Npgsql.OpenTelemetry"]["resolved"], [k for k, v in d.items() if "-rc" in v.get("resolved", "")])' "$f"; done
    ```
-   Expected per line: `11.0.0 11.0.0 []`. Paste the six lines.
-5. `dotnet tool restore && dotnet tool run dotnet-ef --version`: prints `11.0.0` (paste it).
-6. `dotnet build Croft.slnx -warnaserror`: 0 warnings, 0 errors.
+   Before (on `5efa815`): Shared `10.0.3 10.0.3 []`, the other five `11.0.0 10.0.3 []`. Expected
+   after, per line: `11.0.0 11.0.0 []`. Paste both sets of six lines.
+6. `dotnet tool restore && dotnet tool run dotnet-ef --version`: prints `11.0.0` (paste it).
+7. `dotnet build Croft.slnx -warnaserror`: 0 warnings, 0 errors.
 
-Tests: the full suites (see "Suites" below: API, Web, E2E, `Category=Container`,
-`Category=ReadyToRun`), once, after this change and before the commit. A package change that
-touches `src/Croft.Web` and the images needs all of them.
+Tests: the full suites (see "Suites": API, Web, E2E, `Category=Container`, `Category=ReadyToRun`),
+once, after this change and before the commit. Then, still before the commit, run
+`dotnet restore Croft.slnx --locked-mode` and `git status --short` again: the suites must not have
+changed a lock file or left anything behind.
 
-Commit (paths: `src/Croft.Shared/Croft.Shared.csproj` and the six lock files that changed):
+Commit (paths: `src/Croft.Shared/Croft.Shared.csproj` and the lock files that changed):
 "21a item 1: Npgsql.OpenTelemetry 11.0.0, so the driver is Npgsql 11.0.0 everywhere (#124)". The
-message says why (the split family above, with the before/after lock lines) and how #122 is
-reconciled (one sentence, as in Facts).
+message says why (the split family, with the before/after lock lines and the bounded diff) and how
+#122 is reconciled (one sentence, as in Facts).
 
 ## Item 2: no model drift (no commit)
 
@@ -110,57 +131,92 @@ message (the W-028 and W-032 notes refer to them).
 
 Read, and cite in the commit message:
 - Npgsql 11.0 release notes, "Breaking changes": <https://www.npgsql.org/doc/release-notes/11.0.html>
+  (four entries).
 - EFCore.PG 11.0 release notes, "Breaking changes": <https://www.npgsql.org/efcore/release-notes/11.0.html>
-- EF Core 11 breaking changes (<https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes>):
-  only what changed after RC 3 matters here (RC 2 was walked in brief 16a); say which entries are
-  new since RC 3, if any.
+  (five entries).
+- EF Core 11 breaking changes: <https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes>.
+  The page carries no dates. To tell which entries are **new since RC 3**, read the history of its
+  source file (`entity-framework/core/what-is-new/ef-core-11.0/breaking-changes.md` in
+  `dotnet/EntityFramework.Docs`, e.g. `gh api 'repos/dotnet/EntityFramework.Docs/commits?path=entity-framework/core/what-is-new/ef-core-11.0/breaking-changes.md'`)
+  for commits after the `11.0.0-rc.3.26522.148` packages were published on nuget.org. The reviewers
+  found two (docs commits of 2026-11-17 and 2026-11-23, both documenting behaviour that predates
+  RC 3); confirm or correct.
 
 For each breaking change say in the message "applies / does not apply, because …", with the file
-where it applies. What I found (confirm each; the grep is the evidence):
+where it applies. The expected verdicts (confirm each; the grep or file:line is the evidence):
 
 | Change | Croft | Expected verdict |
 |---|---|---|
-| Npgsql: `Npgsql.DependencyInjection` merged into Npgsql | not referenced (no `AddNpgsqlDataSource`) | does not apply |
-| Npgsql: multiplexing removed (`Multiplexing`, `Write Coalescing Buffer Threshold Bytes`) | not in `src`, `tests`, `k8s`, `dev`; production connection strings live outside this repo (owner question) | does not apply here |
+| Npgsql: `Npgsql.DependencyInjection` merged into Npgsql | not referenced (no `AddNpgsqlDataSource`, no `NpgsqlDataSource`) | does not apply |
+| Npgsql: multiplexing removed (`Multiplexing`, `Write Coalescing Buffer Threshold Bytes`) | in no string in this repo, and in no production string (controller, 2026-12-04). Had one carried them, `new NpgsqlConnectionStringBuilder(baseString)` (`BlogDbConnectionString.cs:32`) would throw at start-up on new pods: loud, not silent | does not apply |
 | Npgsql: large-object APIs removed | not used | does not apply |
-| Npgsql: Application Name becomes the pool metric tag | `BlogDbConnectionString` sets `croft-api-read` on the read replica's pool; the cache listener sets `croft-cache-listener` but has no pool; no test asserts `db.client.connection.pool.name` | applies: dashboards only (owner question); record in W-054's note |
+| Npgsql: Application Name becomes the pool metric tag (#6533) | `BlogDbConnectionString.cs:54` sets `croft-api-read` on the read replica's pool; the k8s primary string sets none; the cache listener sets `croft-cache-listener` with `Pooling = false` (`CacheListenerService.cs:153`), so no pool; no test asserts `db.client.connection.pool.name`; no dashboard filters it (controller) | applies to the read pool's tag only; record in W-054's note |
 | EFCore.PG: `NpgsqlServiceCollectionExtensions` renamed | not referenced by name | does not apply |
 | EFCore.PG: PostgreSQL 16 targeted by default | compose and production run Postgres 18; no `SetPostgresVersion` | does not apply (item 2 shows no model change) |
-| EFCore.PG: transient failures no longer wrapped in `InvalidOperationException` by the default strategy | `MigrationRetry.IsTransient` walks the inner-exception chain, so both shapes classify; its doc comment says EF wraps them | applies to a comment; see below |
-| EFCore.PG: 40001/40P01 in `SaveChanges` become `DbUpdateConcurrencyException` | `DiscussionService.cs:154` and `SocialAvatarService.cs:152` catch `DbUpdateException` for 23505 only (`DbUpdateConcurrencyException` derives from it; 23505 unchanged); nothing catches serialization failures or deadlocks | does not apply |
-| EFCore.PG: initial migration rollback drops model-level objects; collation annotation keys with quotes | no `Down` of the initial migration is run; no collation in the snapshots | does not apply |
+| EFCore.PG: transient failures no longer wrapped in `InvalidOperationException` by the default strategy | `MigrationRetry.IsTransient` walks the inner-exception chain, so both shapes classify; its doc comment says EF wraps them | applies to a comment; see the test below |
+| EFCore.PG: 40001/40P01 in `SaveChanges` become `DbUpdateConcurrencyException` | `DiscussionService.cs:154`, `SocialAvatarService.cs:152` and `ApiExceptionHandler.cs:25-34` handle 23505 only (`DbUpdateConcurrencyException` derives from `DbUpdateException`; 23505 unchanged); everything else stays a 500 | does not apply |
+| EFCore.PG: initial migration rollback drops model-level objects; collation annotation keys with quotes | no `Down` of the initial migration is run; no collation in any migration or snapshot | does not apply |
+| EF Core 11 (new since RC 3, docs 2026-11-23, dotnet/efcore#36066): scaffolded migration class names include the migration ID | already in effect: `20261024162314_DotNet11Snapshot.cs:8` declares `_20261024162314_DotNet11Snapshot`; `.editorconfig:42-43` marks `**/Migrations/*.cs` generated; `MigrationContractGuard.cs:39` reads the `[Migration]` id | applies to the tooling only; no change in 21a |
+| EF Core 11 (new since RC 3, docs 2026-11-17, dotnet/efcore#38446): one owned instance on two navigations throws | no `OwnsOne`/`OwnsMany`/owned `ToJson()` in `src` | does not apply |
+| EF Core 11: split queries throw `DbQueryConcurrencyException` on concurrent modification | `ContentExporter.cs:61` uses `AsSplitQuery()` inside one `RepeatableRead` transaction (`:54`), so its statements share a snapshot and the exception cannot arise; `ContentExportTests.Export_ReadsAConsistentSnapshot_IgnoringRowsCommittedWhileItRuns` covers it | does not apply |
+| EF Core 11: `Property` no longer configures primitive collections | `TagConfiguration.cs:15` and `CategoryConfiguration.cs:16` map `Hashtags` with `Property(...).HasHashtagsColumn()`, a value-converted scalar (W-102), as intended; already in effect on RC 3; item 2 shows no drift | does not apply |
+| EF Core 11: every other entry (Cosmos, SQL Server, SqlClient, SQLite, `MigrationsNotFound`, owned-JSON obsoletion, …) | provider not used / both contexts have migrations / no owned JSON | does not apply (one line each) |
 
-**The one test (red is not expected; this pins EF 11's real shape).** `MigrationRetryTests` only
-builds the wrapped shape by hand (`Wrapped()`, "the shape production logged" on EF 10/RC). Add to
+Add one sentence on the rolling deploy: during the window, old pods (RC 3) and new pods (GA) share
+the schema (no migration); the only divergences are the read pool's metric tag and the logged
+outer type of a 40001/40P01 failure, both of which still end as a 500.
+
+**The one test.** `MigrationRetryTests` only builds the wrapped shape by hand (`Wrapped()`). Add to
 `tests/Croft.Api.Tests/MigrationRetryTests.cs`:
-`ARefusedConnection_AsEfCore11ReportsIt_IsTransient`: take a free loopback port (start a
-`TcpListener` on `IPAddress.Loopback`, port 0, read the port, stop it), build a `BlogDbContext` with
-`UseNpgsql($"Host=127.0.0.1;Port={port};Database=x;Username=x;Password=x;Timeout=5")`, catch the
-exception from `Database.MigrateAsync()` (assert it throws, with `Assert.ThrowsAnyAsync<Exception>`),
-and assert `MigrationRetry.IsTransient(exception)` is true, with a `because` that names the observed
-outer type. Write the observed shape (outer type, inner chain) in the commit message.
-Break-it-once: remove the `NpgsqlException { IsTransient: true }` arm from `IsTransient`; the new
-test must fail; revert.
+`ARefusedConnection_AsEfCore11ReportsIt_IsTransient`:
+1. take a free loopback port (start a `TcpListener` on `IPAddress.Loopback`, port 0, read the
+   port, stop it);
+2. build a `BlogDbContext` with
+   `UseNpgsql($"Host=127.0.0.1;Port={port};Database=x;Username=x;Password=x;Timeout=5")`;
+3. capture the exception `Database.MigrateAsync()` throws;
+4. **assert the shape**: the outer exception's exact type and its first inner exception's exact
+   type, with `.Should().BeOfType<…>()` (Npgsql 11's source throws a refused connection as
+   `NpgsqlException` with the `SocketException` inner, `Internal/NpgsqlConnector.cs`; write what you
+   observe, and the full chain in the commit message);
+5. assert `MigrationRetry.IsTransient(exception)` is true.
 
-Then correct the doc comment of `MigrationRetry.IsTransient` (`src/Croft.Shared/MigrationRetry.cs:41-48`)
-to what you observed: if EF 11 throws the `NpgsqlException` unwrapped, say so, and say the chain is
-still walked because other wrappers (a retrying strategy, `DbUpdateException`) carry it as an inner
-exception. Change no code in `MigrationRetry.cs` and no existing assertion.
+The test is expected to pass at once (it pins EF 11's real shape; there is no red phase). **If
+`IsTransient` returns false for it, stop and report**: the `migrate` init containers would not
+retry a database that is restarting, which is a production bug to decide on, not to patch here.
 
-Tests: the new test (red/green loop with `--filter "FullyQualifiedName~MigrationRetryTests"`),
-then API and Web suites and `Category=Container` (AGENTS.md: any change to
+Break-it-once: replace `IsTransient`'s pattern with one that matches nothing (e.g. `return false;`
+as its body). The new test and the existing
+`TransientClassification_FollowsNpgsqlAndTheWrappedExceptionChain` must fail; revert. (Removing
+only the `NpgsqlException { IsTransient: true }` arm is not a break: the `SocketException` arm
+still matches the refused-connection chain. Keep that arm; it is the only one that classifies a
+connection failure whose inner exception is an `IOException`.)
+
+Comments, not code:
+- The doc comment of `MigrationRetry.IsTransient` (`src/Croft.Shared/MigrationRetry.cs:41-48`)
+  says EF's default execution strategy wraps transient failures. Rewrite it to what you
+  **observed** (e.g. that EF Core 11 throws the `NpgsqlException` unwrapped, and that the chain is
+  walked because the EF 10 / RC shape wrapped it). Name no other wrapper you have not observed.
+- The comment above `Wrapped()` (`MigrationRetryTests.cs:23`, "The shape production logged") may be
+  reworded to say it was the EF 10 / 11 RC shape. Its assertions stay as they are; no existing
+  assertion changes.
+
+Tests: the new test with `--filter "FullyQualifiedName~MigrationRetryTests"`, then the API and Web
+suites, `Category=Container` and `Category=ReadyToRun` (AGENTS.md: both after any change to
 `Croft.Shared/MigrationRetry.cs`). No E2E for this item (nothing the browser sees).
 
 Commit (paths: `src/Croft.Shared/MigrationRetry.cs`, `tests/Croft.Api.Tests/MigrationRetryTests.cs`):
-"21a item 3: breaking-change walk for EF Core 11 GA, EFCore.PG 11 and Npgsql 11". The message
-holds the table above with your verdicts, the observed exception shape, and the break-it-once.
+"21a item 3: breaking-change walk for EF Core 11 GA, EFCore.PG 11 and Npgsql 11". The message holds
+the table with your verdicts, how you dated "new since RC 3", the rolling-deploy sentence, the
+observed exception chain, and the break-it-once.
 
 ## Item 4: the workaround register walk, "Written against" and AGENTS.md
 
-Walk every entry whose "Upgrade check" names EF Core, EF migrations, Npgsql,
+Walk every entry whose "Upgrade check" or "Library" names EF Core, EF migrations, Npgsql,
 DataProtection.EntityFrameworkCore, OpenTelemetry instrumentation (Npgsql.OpenTelemetry moved a
-major) or the resilience handler. **Every removal below is a probe: revert it before the next
-one**, and `git diff -- src tests` must be empty before you edit `docs/workarounds.md`.
+major) or the resilience handler: the 17 entries below (both reviewers checked the set is
+complete). **Every removal below is a probe: revert it before the next one**; `git diff -- src
+tests` must be empty before each probe and before you edit `docs/workarounds.md`. Rebuild after
+each probe edit and after each revert.
 
 Append to the end of each entry's "Upgrade check" bullet, after the existing notes:
 `**Re-checked on EF Core 11.0 GA (21a):** still needed: <what you removed and what failed, or which tests pass>.`
@@ -168,49 +224,53 @@ Append to the end of each entry's "Upgrade check" bullet, after the existing not
 
 | Entry | What to run | Removal probe |
 |---|---|---|
-| W-021 migration-chain advisory lock | Api `ConcurrentMigrationTests`, Web `ConcurrentWebMigrationTests`, Web `BackgroundJobLockTests` | both `MigrationRunner`s (`src/Croft.Api/Services/MigrationRunner.cs`, `src/Croft.Web/Services/MigrationRunner.cs`) call `MigrateAsync` directly: both Concurrent* classes must fail (16a saw 42701 and 42P07); quote the errors. **If either passes, stop and report**: retiring W-021 is the owner's call (production migrations) |
-| W-022 LISTEN/NOTIFY listener (Npgsql major, 10.0.3 → 11.0.0) | Api `PublicReadCacheTests`, `ReadReplicaRoutingTests`, `CacheListenerConnectionStringTests` | none (the design is the workaround); the note says the Npgsql 11 release notes name no `Notification` or `WaitAsync` change |
+| W-021 migration-chain advisory lock | Api `ConcurrentMigrationTests`, Web `ConcurrentWebMigrationTests` (the probe evidence); Web `BackgroundJobLockTests` (runs the lock primitive, which the probe leaves in place, so it is not probe evidence) | both `MigrationRunner`s (`src/Croft.Api/Services/MigrationRunner.cs`, `src/Croft.Web/Services/MigrationRunner.cs`) call `MigrateAsync` directly: both Concurrent* classes must fail (16a saw 42701 and 42P07); quote the errors and say which interceptor gate (W-060) fired. **If either passes**: do not retire and do not write W-021's note; revert, finish the remaining rows, then stop before item 4's commit and report (a pass means EF now serialises the chain, or the W-060 gates stopped matching; the API class has only the first-command gate, so a pass there may be scheduling; retiring W-021 is the owner's call) |
+| W-022 LISTEN/NOTIFY listener (Npgsql major, 10.0.3 → 11.0.0) | Api `PublicReadCacheTests`, `ReadReplicaRoutingTests`, `CacheListenerConnectionStringTests`, `CacheListenerConnectTests` | none (the design is the workaround); the note says the Npgsql 11 release notes name no `Notification` or `WaitAsync` change |
 | W-028 Data Protection key entity | Web `DataProtectionKeysTests`, `DataProtectionKeyImportTests`, `SharedDataProtectionKeysTests` | none; the note cites item 2's Web output (no pending model changes) |
 | W-029 `HasSentinel` | Api `TagsControllerTests`, `ContentExportTests.Export_WritesEveryFieldOfThePublishedPost_WithRelationsByStableKey` | none (retiring changes the model: a migration, out of scope) |
-| W-030 microsecond truncation | Api `ScheduledPublisherTests` | remove the `now.AddTicks(-(now.Ticks % 10))` truncation in `ScheduledPublisherHostedService.PublishDuePostsAsync`, run the class, write down which case fails (or that none does, and then keep it and say so: stop short of retiring) |
-| W-031 page-view `ON CONFLICT DO NOTHING` | Api `AnalyticsControllerTests` | none; the note says whether EF Core 11 GA has an upsert API (expected: no) |
+| W-030 microsecond truncation | Api `ScheduledPublisherTests` | remove the `now.AddTicks(-(now.Ticks % 10))` truncation in `ScheduledPublisherHostedService.PublishDuePostsAsync` (`:88`), run the class, write down which case fails (or that none does; then keep it, say so in the note, and list it in the report) |
+| W-031 page-view `ON CONFLICT DO NOTHING` | Api `AnalyticsControllerTests` | none; the note says EF Core 11 GA has no upsert API (check "What's new in EF Core 11") |
 | W-032 token store upsert | Web `SharedSessionStoreTests`, `SharedSessionRefreshTests` | none; cite item 2's Web output |
 | W-033 hand-written partial indexes | Api `PostPartialIndexTests`, `PublicPageQueryBaselineTests` | none; check that `PostStatus`/`PostKind` integers still match the filters |
 | W-035 meter names (the `"Npgsql"` meter and source) | Web `BlazorTelemetryTests`, Api `ApiTelemetryTests`, Web `WebTelemetryTests`, Api `TraceCompositionTests` | none |
-| W-050 post-count filter before projecting | Api `CategoriesControllerTests` | the DTO-level form (`Select(new CategoryDto(...)).Where(d => d.PostCount > 0).OrderByDescending(d => d.PostCount)`): `CategoriesControllerTests.ListCategories_WithTop_ReturnsInUseCategoriesByPublishedPostCount` must fail (500). If it passes, retire W-050 (below) |
-| W-054 pool cap and auto-prepare (Npgsql major) | Api `ConnectionPoolSettingsTests`, `ReadReplicaRoutingTests` | none; the note adds the pool-tag change: "Npgsql 11 tags a pool's `db.client.connection.pool.name` with its Application Name when the data source has no explicit name (#6533): the read pool reports `croft-api-read`"; not re-measured under load |
+| W-050 post-count filter before projecting | Api `CategoriesControllerTests` | the DTO-level form in `CategoryService.LoadTopAsync` (`Select(new CategoryDto(...)).Where(d => d.PostCount > 0).OrderByDescending(d => d.PostCount)`): `CategoriesControllerTests.ListCategories_WithTop_ReturnsInUseCategoriesByPublishedPostCount` must fail (500). If it passes, retire W-050 (below) |
+| W-054 pool cap and auto-prepare (Npgsql major) | Api `ConnectionPoolSettingsTests`, `ReadReplicaRoutingTests` | none; the note adds, worded as release-note knowledge, not a measurement: "per the Npgsql 11 release notes (#6533), a pool's `db.client.connection.pool.name` is its Application Name when the data source has no explicit name, so the read pool reports `croft-api-read` (not observed)"; and "not re-measured under load". List the load re-measurement as open in your report |
 | W-059 `Migration.Up` by reflection | Api `MigrationContractGuardTests` | none |
-| W-060 interceptors on EF/Npgsql command text | Api `ConcurrentMigrationTests`, Web `ConcurrentWebMigrationTests`, Web `SharedSessionRefreshTests`, Api `ScheduledPublisherTests` | none |
+| W-060 interceptors on EF/Npgsql command text | Api `ConcurrentMigrationTests`, Web `ConcurrentWebMigrationTests`, Web `SharedSessionRefreshTests`, Api `ScheduledPublisherTests` | none of its own; the note cites the W-021 probe (which gate fired), since a passing serialised run proves nothing about the gates |
 | W-080 telemetry waits (OpenTelemetry: Npgsql.OpenTelemetry 10 → 11) | Api `ApiTelemetryTests`, Web `WebTelemetryTests` | none |
 | W-093 view-count upsert | Api `PostViewCountsTests` | none; same EF-upsert sentence as W-031 |
-| W-100 resilience retry rejects 0 (Http.Resilience 11.0.0 → 11.0.1) | Api `SocialClientsTests` | in `SocialHttp.AddSocialClients` set `MaxRetryAttempts = 0` and drop the always-false `ShouldHandle`: expected `OptionsValidationException` on the first `CreateClient` (quote it). If 11.0.1 accepts 0 and `AFailingAnswer_IsNotRetried_TheScheduleRetries` and `ANetworkError_IsNotRetried` pass, retire W-100 (below) |
+| W-100 resilience retry rejects 0 (Http.Resilience 11.0.0 → 11.0.1) | Api `SocialClientsTests` | in `SocialHttp.AddSocialClients` (`SocialHttp.cs:79-80`) set `MaxRetryAttempts = 0` and drop the always-false `ShouldHandle`: expected `OptionsValidationException` on the first `CreateClient` (quote it). If 11.0.1 accepts 0 **and** `AFailingAnswer_IsNotRetried_TheScheduleRetries` and `ANetworkError_IsNotRetried` pass, retire W-100 (below). If it accepts 0 but either test fails, keep W-100 and write that in its note |
 | W-102 hashtags through a value converter | Api `TagsControllerTests.UpdateTag_HashtagsOnlyChange_ShowsInTheAnonymousCachedRead` | none: kept for 16a's reason (the JSON shape and a migration make it a design change); say so |
 
-Run each row with `dev/with-suite-lock.sh dotnet test tests/<project> --no-build --filter "FullyQualifiedName~<Class>"`
-(rebuild after each probe edit and after each revert).
+Run each row with `dev/with-suite-lock.sh dotnet test tests/<project> --no-build --filter "FullyQualifiedName~<Class>"`.
 
 **Retiring** (only W-050 and W-100 may be retired in this brief, and only when the probe says so),
 per the register: delete the compensating code and both marker lines, delete the entry, add a
 line under "Retired" (`- W-NNN: <what it was> was retired in brief 21a (EF Core 11.0 GA): <why,
-with the test that passes without it>.`), the ID is never reused; `WorkaroundRegisterTests` and the
-named test pass. One commit per retired entry, before the notes commit. Any other entry whose probe
-says "not needed": keep it, write what you saw in its note, and list it in the report.
+with the test that passes without it>.`); the ID is never reused. Retiring W-050 also rewords the
+sentence "Only W-050 was verified …" under "How far to trust" (`docs/workarounds.md:44`) so it no
+longer names a retired entry. Before each retirement commit, run the API, Web and E2E suites
+(AGENTS.md: all three once per item; the categories list is on reading pages) and
+`WorkaroundRegisterTests`. One commit per retired entry, before the notes commit. Any other entry
+whose probe says "not needed": keep it, write what you saw in its note, and list it in the report.
 
 Entries not in the table name no package this brief moves; they are covered by the full suites
 passing. Then the header and the two version statements:
 
 1. `docs/workarounds.md:18-23`, the "Written against" sentence, becomes (keep the rest of the
-   paragraph as it is; versions other than these are not this brief's to restate, see Out of scope):
-   > .NET 11.0.0 (SDK 11.0.100, `aspnet`/`sdk` images 11.0.0) with the EF Core family on 11.0.0
-   > (EF Core, Relational, Design, Tools, `dotnet-ef`, DataProtection.EntityFrameworkCore and
-   > Npgsql.EntityFrameworkCore.PostgreSQL), Npgsql 11.0.0 (the driver, through the EF provider),
-   > Npgsql.OpenTelemetry 11.0.0, Microsoft.Extensions.Http.Resilience 11.0.1, MudBlazor 9.11.0,
-   > Markdig 1.5.0, Playwright 1.64.1, Testcontainers 4.16.0, bUnit 2.12.5, xunit.v3 4.0.2 (the
-   > `xunit.v3.mtp-off` package, runner 4.0.1), NUnit 5.0.0 (NUnit3TestAdapter 6.3.1),
-   > Microsoft.NET.Test.Sdk 18.12.0, Postgres 18.
+   paragraph; versions other than these are not this brief's to restate, see Out of scope):
+   > .NET 11.0.0 (SDK 11.0.100; `sdk` image SDK 11.0.100, `aspnet` image runtime 11.0.0) with the
+   > EF Core family on 11.0.0 (EF Core, Relational, Design, Tools, `dotnet-ef`,
+   > DataProtection.EntityFrameworkCore and Npgsql.EntityFrameworkCore.PostgreSQL), Npgsql 11.0.0
+   > (the driver, through the EF provider), Npgsql.OpenTelemetry 11.0.0,
+   > Microsoft.Extensions.Http.Resilience 11.0.1, MudBlazor 9.11.0, Markdig 1.5.0, Playwright
+   > 1.64.1, Testcontainers 4.16.0, bUnit 2.12.5, xunit.v3 4.0.2 (the `xunit.v3.mtp-off` package,
+   > runner 4.0.1), NUnit 5.0.0 (NUnit3TestAdapter 6.3.1), Microsoft.NET.Test.Sdk 18.12.0,
+   > Postgres 18.
 
    If the lock files resolve a different Npgsql than 11.0.0, write the resolved version.
-2. Same paragraph, append after "…covered by the full suites passing on GA.":
+2. Same paragraph: after its last sentence, which ends "the rest are covered by the full suites
+   passing on GA." (`docs/workarounds.md:31-32`; the sentence wraps across the two lines), append:
    > The move of the EF Core family from 11.0 RC 3 to 11.0.0 GA (brief 21a, 2026-12) also took the
    > Npgsql driver from 10.0.3 to 11.0.0 (the GA provider depends on it) and re-ran every entry
    > whose upgrade check names EF Core, EF migrations, Npgsql, DataProtection.EntityFrameworkCore,
@@ -226,7 +286,8 @@ passing. Then the header and the two version statements:
 
    (One line in the file, as now.)
 
-Tests: Web `WorkaroundRegisterTests`, plus every class in the table (already run above).
+Tests: the API and Web suites (AGENTS.md: once per item) and Web `WorkaroundRegisterTests`, after
+the last edit and before the commit. No E2E (documentation only).
 
 Commit (paths: `docs/workarounds.md`, `AGENTS.md`): "21a item 4: register re-checked on EF Core
 11.0 GA and Npgsql 11; Written against and AGENTS.md versions". The message lists each probe and
@@ -247,9 +308,9 @@ dev/with-suite-lock.sh dotnet test tests/Croft.Api.Tests --no-build --filter "Ca
 dev/run-e2e.sh   # default instances 1..3, plus its DefaultBranding and OutputCache passes
 ```
 
-Use the `test-runner` subagent if one is available (AGENTS.md "Test cadence"). A failing test:
-`systematic-debugging`, root cause first; a failure you cannot explain with the packages this
-brief moves is a stop-and-report, not a workaround.
+Run them yourself, in the foreground. A failing test: `systematic-debugging`, root cause first; a
+failure you cannot explain with the packages this brief moves is a stop-and-report, not a
+workaround.
 
 ## Commit plan
 
@@ -266,9 +327,30 @@ no probe left in the tree.
 ## Out of scope
 
 - Any migration; replacing W-102's converter; retiring W-021 or any entry other than W-050/W-100.
-- `renovate.json5` (grouping `Npgsql.OpenTelemetry` with the platform packages is an owner question).
+- `renovate.json5` (grouping `Npgsql.OpenTelemetry` with the platform packages: follow-up #141).
 - PR #122, and every package it moves.
 - The other stale versions in "Written against" (the csproj files have MudBlazor 9.12.0, Markdig
-  1.6.0, bUnit 2.15.2, xunit.v3 4.0.3; nobody walked the register for those Renovate merges): not
-  restated here, because restating them would claim a walk that did not happen.
+  1.6.0, bUnit 2.15.2, xunit.v3 4.0.3; nobody walked the register for those Renovate merges):
+  follow-up #142. Not restated here, because restating them would claim a walk that did not happen.
 - Pushing, the PR, a release tag, the cluster.
+
+## Amendment history
+
+- **Round 2 (GLM r1 + MiMo r1, 2026-12-04).** Item 3's break-it-once replaced (removing the
+  `NpgsqlException` arm cannot fail: the `SocketException` arm still matches); the new test asserts
+  the observed outer and inner types and has a stop rule if it is red; doc comment limited to what
+  was observed; `Wrapped()` comment may be reworded (no assertion change); `Category=ReadyToRun`
+  added to item 3. EF Core 11 rows added, with the dating method (docs history) and the two entries
+  new since RC 3; the split-query row is "does not apply" (one RepeatableRead snapshot, GLM's
+  evidence; MiMo's "applies" verdict not taken). Superseded owner questions replaced by the
+  controller's facts (no removed keywords in production strings, no dashboard on the pool tag;
+  follow-ups #141, #142). W-021: probe evidence is the two Concurrent* classes, report which gate
+  fired, a pass finishes the walk then stops before item 4's commit. W-022 gains
+  `CacheListenerConnectTests`; W-054's note is worded as release-note knowledge and the load
+  re-measurement is reported as open; W-060's note cites the W-021 probe; W-100's "accepted but a
+  test fails" case is defined; retiring W-050 rewords the "Only W-050 was verified" sentence;
+  retirement commits run all three suites. Item 1: `unset CI`, a bounded lock diff, `--locked-mode`
+  and `git status` re-run after the suites. Item 4 runs the API and Web suites. Images written as
+  `sdk` 11.0.100 / `aspnet` 11.0.0. `test-runner` sentence struck (suites run in the foreground).
+  Rejected: MiMo's "the '…passing on GA.' anchor does not exist" (it is at `docs/workarounds.md:31-32`,
+  wrapped across two lines; the brief now gives the line numbers).
