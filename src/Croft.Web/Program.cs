@@ -338,6 +338,10 @@ builder.Services.AddScoped<CircuitHandler, CircuitCountingHandler>();
 builder.Services.AddSingleton(_ => CircuitSettings.Read(builder.Configuration));
 // Croft:Web:PageViews: the operator's extra user-agent tokens, bound once at startup.
 builder.Services.AddSingleton(PageViewOptions.Read(builder.Configuration));
+// Page views are counted when a post page is served (PageViewCountingMiddleware) and handed to the
+// API off the request path, one at a time.
+builder.Services.AddSingleton<PageViewQueue>();
+builder.Services.AddHostedService<PageViewForwarder>();
 builder.Services.AddSingleton(_ => AuthSettings.Read(builder.Configuration));
 // The cookie lasts as long as the session behind it (Auth:SessionLifetime, sliding): the session store is the
 // real limit, so a shorter cookie would sign a member of staff out of a session that is still valid.
@@ -526,6 +530,11 @@ if (!app.Environment.IsDevelopment())
         SuppressDiagnosticsCallback = context => ApiUnavailableException.IsUnavailable(context.Exception),
     });
 }
+
+// Counts a page view once the response is decided. After the exception handler, so an exception
+// propagates into it and nothing is counted; outside the HEAD handling below, so it sees the real
+// method; outside the output cache, so a cache hit is counted too.
+app.UseMiddleware<PageViewCountingMiddleware>();
 
 // WORKAROUND(W-101, ASP.NET Core): endpoints match GET only, so HEAD runs the pipeline as the GET it stands for
 app.UseMiddleware<HeadRequestMiddleware>();

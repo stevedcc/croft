@@ -623,6 +623,26 @@ public class PostsControllerTests(PostgresDatabaseFixture fixture)
         get.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // The Web counts a page view only for a post page answered 200, so an anonymous reader must
+    // get 404 for a draft by slug as well as by id.
+    [Fact]
+    public async Task Get_BySlug_HidesDraftsFromAnonymousCallers()
+    {
+        await using var factory = CreateFactoryAsync();
+        var admin = factory.CreateClient().WithRole("Admin");
+        var create = await admin.PostAsJsonAsync("/api/posts", new CreatePostRequest("Hidden By Slug", "body"));
+        create.EnsureSuccessStatusCode();
+        var created = await create.Content.ReadFromJsonAsync<PostDto>();
+        created!.Status.Should().Be(PostStatus.Draft);
+        (await admin.GetAsync($"/api/posts/{created.Slug}")).StatusCode.Should().Be(HttpStatusCode.OK,
+            "staff can read the draft by this slug, so the anonymous 404 below is the draft rule, not an unknown slug");
+
+        var anonymous = factory.CreateClient();
+        var get = await anonymous.GetAsync($"/api/posts/{created.Slug}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     [Fact]
     public async Task Get_WhenASlugCollidesWithAnotherPostsId_TheSlugWins()
     {

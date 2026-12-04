@@ -67,9 +67,13 @@ internal static class ApiImageProxy
     }
 
     /// <summary>The visitor's address and the ingest key that makes the API believe it.</summary>
-    public static void ForwardVisitor(HttpRequestMessage request, HttpContext context, IConfiguration configuration)
+    public static void ForwardVisitor(HttpRequestMessage request, HttpContext context, IConfiguration configuration) =>
+        ForwardVisitor(request, context.Connection.RemoteIpAddress?.ToString(), configuration);
+
+    /// <summary>The visitor's address, captured earlier, and the ingest key that makes the API believe it.
+    /// No address: the API falls back to its socket peer (the Web pod).</summary>
+    public static void ForwardVisitor(HttpRequestMessage request, string? visitorIp, IConfiguration configuration)
     {
-        var visitorIp = context.Connection.RemoteIpAddress?.ToString();
         if (!string.IsNullOrEmpty(visitorIp))
         {
             request.Headers.Add("X-Visitor-IP", visitorIp);
