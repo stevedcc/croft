@@ -275,7 +275,7 @@ jobs:
         env:
           APP: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
-          EXPECTED_VERSION: ${{ needs.version.outputs.app }}-broken
+          EXPECTED_VERSION: ${{ needs.version.outputs.app }}
         run: |
           IFS=$'\t' read -r image version digest < "digest/$APP.tsv"
           ref="$image@$digest"
@@ -366,7 +366,7 @@ jobs:
   # On the test path the run ends here (no Release); `base` (item 2) follows on both paths.
   tag:
     name: Tag
-    needs: [image]
+    needs: [image, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
