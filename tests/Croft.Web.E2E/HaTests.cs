@@ -88,7 +88,7 @@ public class HaTests : PageTest
 
         // Wait for the concrete outcome — every post published — with a bounded poll. The
         // publisher ticks once a minute per API instance, so up to ~4 minutes is expected.
-        await PollUntilAsync(
+        await Poll.UntilAsync(
             TimeSpan.FromMinutes(4),
             () => AllPublishedAsync(http, token, posts),
             "all 10 scheduled posts published");
@@ -103,7 +103,7 @@ public class HaTests : PageTest
             // logs together: the instance that published it logs it, the other must not. The
             // line reaches the log file asynchronously after the HTTP response, so first poll
             // (bounded) for the expected line to appear — no blind sleep — and only then count.
-            await PollUntilAsync(
+            await Poll.UntilAsync(
                 TimeSpan.FromSeconds(30),
                 () => Task.FromResult(PublishedLogLines(id) >= 1),
                 $"the expected 'Published scheduled post {id}' line to appear across {Api1Log} and {Api2Log}");
@@ -228,7 +228,7 @@ public class HaTests : PageTest
         var taskA = loopA.RunAsync();
         await RunHaKillAsync("web", "1");
         var roundsTarget = loopA.Rounds + 20;
-        await PollUntilAsync(TimeSpan.FromSeconds(30),
+        await Poll.UntilAsync(TimeSpan.FromSeconds(30),
             () => Task.FromResult(loopA.Rounds >= roundsTarget), "20 probe rounds after the Web 1 kill", pollMs: 200);
         loopA.Stop();
         await taskA;
@@ -240,7 +240,7 @@ public class HaTests : PageTest
         var taskB = loopB.RunAsync();
         await RunHaKillAsync("api", "1");
         roundsTarget = loopB.Rounds + 20;
-        await PollUntilAsync(TimeSpan.FromSeconds(30),
+        await Poll.UntilAsync(TimeSpan.FromSeconds(30),
             () => Task.FromResult(loopB.Rounds >= roundsTarget), "20 probe rounds after the API 1 kill", pollMs: 200);
         loopB.Stop();
         await taskB;
@@ -368,7 +368,7 @@ public class HaTests : PageTest
         await RunHaKillAsync("api", "1");
         // Keep reading for 20 more rounds after the kill completed (the recovery window).
         var roundsTarget = loopA1.Rounds + 20;
-        await PollUntilAsync(TimeSpan.FromSeconds(30),
+        await Poll.UntilAsync(TimeSpan.FromSeconds(30),
             () => Task.FromResult(loopA1.Rounds >= roundsTarget && loopA2.Rounds >= roundsTarget),
             "20 reader rounds after the API 1 kill", pollMs: 200);
         loopA1.Stop();
@@ -393,7 +393,7 @@ public class HaTests : PageTest
         await RunHaKillAsync("web", "1");
         // Keep reading for 20 more rounds after the kill completed (the recovery window).
         roundsTarget = loopB1.Rounds + 20;
-        await PollUntilAsync(TimeSpan.FromSeconds(30),
+        await Poll.UntilAsync(TimeSpan.FromSeconds(30),
             () => Task.FromResult(loopB1.Rounds >= roundsTarget && loopB2.Rounds >= roundsTarget),
             "20 reader rounds after the Web 1 kill", pollMs: 200);
         loopB1.Stop();
@@ -463,20 +463,6 @@ public class HaTests : PageTest
         }
 
         public void Stop() => _running = false;
-    }
-
-    /// <summary>Polls a concrete condition until it holds or the bounded timeout passes. The
-    /// delay is the poll interval — the tests wait on real outcomes, never on a blind sleep.</summary>
-    private static async Task PollUntilAsync(
-        TimeSpan timeout, Func<Task<bool>> condition, string what, int pollMs = 2000)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (!await condition())
-        {
-            Assert.That(DateTime.UtcNow, Is.LessThan(deadline),
-                $"Timed out after {timeout} waiting for {what}.");
-            await Task.Delay(TimeSpan.FromMilliseconds(pollMs));
-        }
     }
 
     private static HttpClient CreateReader(out CookieContainer cookies)
@@ -830,7 +816,7 @@ public class HaTests : PageTest
     {
         var hash1 = StickyServerHash(Web1Server);
         var hash2 = StickyServerHash(Web2Server);
-        await PollUntilAsync(TimeSpan.FromSeconds(60), async () =>
+        await Poll.UntilAsync(TimeSpan.FromSeconds(60), async () =>
         {
             using var reader1 = CreateReader(out var jar1);
             using var reader2 = CreateReader(out var jar2);

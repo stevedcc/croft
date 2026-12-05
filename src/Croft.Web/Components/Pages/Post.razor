@@ -1,6 +1,7 @@
 @page "/post/{slug}"
 @attribute [ExcludeFromInteractiveRouting]
 @using Croft.Shared.Enums
+@using Croft.Web.Analytics
 @inject IBlogApiClient Api
 @inject IMarkdownRenderer Markdown
 @inject NavigationManager Navigation
@@ -42,7 +43,7 @@
        headings. Related posts render as a card section in the text column below the body; the
        layout's explicit placements (text column below the body, rail in its own column) keep
        both where they belong no matter which of them renders. *@
-    <div class="post-layout @(_rendered.Headings.Count >= 2 ? "post-layout--contents-panel" : string.Empty)" data-post-id="@_post.Id">
+    <div class="post-layout @(_rendered.Headings.Count >= 2 ? "post-layout--contents-panel" : string.Empty)">
         <PostBody Markdown="@_rendered" />
         @* The discussion: the replies of the post's Mastodon and Bluesky announcements, directly after the
            body (brief 12b). Static markup; renders nothing without a linked announcement or a discussion. *@
@@ -54,6 +55,8 @@
 
 @code {
     [Parameter] public string Slug { get; set; } = string.Empty;
+
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
 
     private PostDto? _post;
     private RenderedMarkdown? _rendered;
@@ -94,6 +97,14 @@
             // END WORKAROUND(W-024)
             return;
         }
+
+        // The post id travels in a response header to PageViewCountingMiddleware, which counts the
+        // view outside the output cache; the cache stores the header and replays it on a hit. It is set
+        // here, before the response starts: the cache snapshots the headers at the first body write,
+        // and static SSR writes nothing until this method's tasks are done. Adding [StreamRendering],
+        // or a flush before this point, would start the response first, and setting a header then
+        // throws: the post page itself would fail, not only the count.
+        HttpContext?.Response.Headers[PageViewHeader.Name] = post.Id.ToString("D");
 
         // Parsed once (spec §7.3): the same RenderedMarkdown feeds the body and
         // the two TOCs — its Headings are the TOC's heading source.

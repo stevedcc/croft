@@ -9,7 +9,7 @@ namespace Croft.Api.Services;
 /// <summary>
 /// The raw analytics statements as composite-format strings ({0}, {1}, ... are the values), with the
 /// table and column names taken from the EF model and quoted. Built once per model — the model is the
-/// same instance for the whole run — instead of on every beacon; the page-view insert, the view-count
+/// same instance for the whole run — instead of on every page view; the page-view insert, the view-count
 /// upsert and the retention purge all use it, so a renamed table or column reaches every statement.
 /// </summary>
 public sealed class AnalyticsTables

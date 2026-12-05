@@ -17,10 +17,9 @@ namespace Croft.Web.E2E;
 ///   /admin/media     the "Search filenames" filter (narrowing 600 images to one);
 ///   /                the pager (page 2 must replace the listed posts);
 ///   /post/{slug}     a content control: a TOC link click must scroll its heading into view, and
-///                    the post's own render outcome (the view beacon fires only once the post has
-///                    rendered) and the hero heading are asserted in the same window — so the
-///                    window measures the post content, not just the shell (the shell's theme
-///                    switch response is checked too).
+///                    the post's own render outcome (the hero heading's text) is asserted in the
+///                    same window — so the window measures the post content, not just the shell
+///                    (the shell's theme switch response is checked too).
 ///
 /// Fixtures use the seeded data or names unique to the run (RunId); the write checks assert
 /// persistence by reloading and re-querying the server, not just the client-side row change.
@@ -108,20 +107,14 @@ public class LargeDataTests : WebTest
 
         await AssertInteractiveWithinBudgetAsync($"/post/{slug}", async () =>
         {
-            // The app records the view from OnAfterRender only once the post is loaded: the
-            // beacon's response is the interactive render of the post content having completed,
-            // so the window covers the content render and not just the shell.
-            var viewRecorded = Page.WaitForResponseAsync(
-                r => r.Url.EndsWith("/api/analytics/pageview") && r.Request.Method == "POST",
-                new PageWaitForResponseOptions { Timeout = 5000 });
+            // The window covers the post content's render, not just the shell: the hero title's
+            // text below is the post's own content, and the page's scripts have started.
             await Page.GotoAsync($"{BaseUrl}/post/{slug}");
             await WaitForInteractiveAsync(Page);
 
             // The post's own content must be rendered in the same window: a slow or missing
             // content render fails here even when the shell is already interactive.
             await Expect(Page.Locator(".post-hero__title")).ToHaveTextAsync(title);
-            var beacon = await viewRecorded;
-            Assert.That(beacon.Status, Is.EqualTo(204), "The view beacon was not accepted by the Web app.");
 
             // The shell's theme switch (kept as the shell control) — its label is re-rendered by
             // the Blazor circuit, so its response proves the page reached interactivity.

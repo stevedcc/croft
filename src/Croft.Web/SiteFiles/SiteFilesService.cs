@@ -33,7 +33,6 @@ public static class SiteFilesService
         "/favicon.ico",
         "/branding/theme.css",
         "/api/media",
-        "/api/analytics/pageview",
         "/csp-report",
         "/health/live",
         "/health/ready",

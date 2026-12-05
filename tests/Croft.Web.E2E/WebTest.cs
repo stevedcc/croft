@@ -46,6 +46,47 @@ public abstract class WebTest : PageTest
     /// behavior wins: E2E_WEB_URL / E2E_API_URL (a single manually-started instance) or the
     /// instance-1 defaults.
     /// </summary>
+    /// <summary>
+    /// Every context of the fixture, <see cref="PageTest.Page"/> included, sends a reader's user agent,
+    /// the way a real browser does. Playwright's headless Chromium otherwise sends
+    /// <c>HeadlessChrome</c>, which the Web app (rightly) never counts as a page view: an anonymous
+    /// visit would never count, and a signed-in one would be refused as a bot instead of as staff.
+    /// </summary>
+    public override BrowserNewContextOptions ContextOptions()
+    {
+        var options = base.ContextOptions() ?? new BrowserNewContextOptions();
+        options.UserAgent = ReaderAgents.Firefox;
+        return options;
+    }
+
+    /// <summary>A new browser context with the fixture's options (a reader's user agent), for the
+    /// places that would otherwise call <c>Browser.NewContextAsync()</c>.</summary>
+    protected Task<IBrowserContext> NewReaderContextAsync() => Browser.NewContextAsync(ContextOptions());
+
+    /// <summary>
+    /// Waits until the post's analytics page shows <paramref name="expected"/> views, then asserts it.
+    /// Views reach the API off the request path, so the count is polled (1 s apart, 15 s at most).
+    /// Precondition: <see cref="PageTest.Page"/> is signed in as <c>admin@example.com</c>; each round
+    /// first checks that the analytics page was not redirected to a sign-in, so a missing sign-in fails
+    /// at once instead of timing out.
+    /// </summary>
+    protected async Task AssertTotalViewsEventuallyAsync(Guid postId, int expected)
+    {
+        var analyticsUrl = $"{BaseUrl}/admin/posts/{postId}/analytics";
+        var expectedText = $"Total views: {expected}";
+        var total = Page.Locator(".analytics__total");
+        await Poll.UntilAsync(TimeSpan.FromSeconds(15), async () =>
+        {
+            await Page.GotoAsync(analyticsUrl);
+            Assert.That(Page.Url, Is.EqualTo(analyticsUrl),
+                "the analytics page needs Page signed in as the admin; it was redirected instead");
+            await Expect(total).ToBeVisibleAsync();
+            return (await total.InnerTextAsync()).Trim() == expectedText;
+        }, $"'{expectedText}' on the analytics page of post {postId}", pollMs: 1000);
+
+        await Expect(total).ToHaveTextAsync(expectedText);
+    }
+
     [OneTimeSetUp]
     public void StackUrls()
     {

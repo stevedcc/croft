@@ -3,7 +3,7 @@
 Croft, a self-hosted blog engine: Blazor front end (static SSR reading pages, Blazor Server + MudBlazor for admin) (`src/Croft.Web`) calling an ASP.NET Core Web API
 (`src/Croft.Api`) backed by PostgreSQL via EF Core. Shared request/response records live in
 `src/Croft.Shared`. Auth is any OIDC provider; local dev uses navikt/mock-oauth2-server.
-.NET 11 (GA; the EF Core family — EF Core, Design, Tools, `dotnet-ef`, DataProtection.EntityFrameworkCore — stays on RC 3 with the Npgsql provider until Npgsql 11 GA), PostgreSQL 18.
+.NET 11 (GA: SDK 11.0.100, ASP.NET Core and the EF Core family — EF Core, Design, Tools, `dotnet-ef`, DataProtection.EntityFrameworkCore — on 11.0.0, with Npgsql.EntityFrameworkCore.PostgreSQL, Npgsql and Npgsql.OpenTelemetry 11.0.0), PostgreSQL 18.
 
 This file is read by everyone and every agent working here. The rules apply to whoever is writing
 code.
@@ -204,7 +204,7 @@ pages are measured in Chromium and Firefox only; `CspPublicPagesTests` covers th
 documents in all three engines.
 
 E2E browsers, once: `dotnet build tests/Croft.Web.E2E && node tests/Croft.Web.E2E/bin/Debug/net11.0/.playwright/package/cli.js install chromium`
-Firefox too, for `SidebarFooterAlignmentTests` (Firefox 157.0, Playwright build firefox-1555; the
+Firefox too, for `SidebarFooterAlignmentTests` (Firefox 159.0, Playwright build firefox-1572; the
 test fails with Playwright's "Executable doesn't exist" error when it is missing, it is never
 skipped): `node tests/Croft.Web.E2E/bin/Debug/net11.0/.playwright/package/cli.js install firefox`
 
@@ -332,7 +332,7 @@ table. What it means here:
   SSR**: no Blazor circuit, no WebSocket, no `[PersistentState]` (there is no handoff to restore),
   no `OnAfterRenderAsync`, no event handlers. They load their data once in
   `OnParametersSetAsync`. Links between them use Blazor's enhanced navigation. Their JavaScript
-  (shell, theme switch, scroll spy, contents panel, highlighting, the page-view beacon) is started
+  (shell, theme switch, scroll spy, contents panel, highlighting) is started
   by `wwwroot/js/static-glue.js` on load and after every `enhancedload`; the search is a plain GET
   form. A new reading page follows the same rules; a page that needs an event handler or component
   state is interactive, not a reading page.

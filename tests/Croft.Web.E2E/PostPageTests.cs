@@ -7,7 +7,7 @@ namespace Croft.Web.E2E;
 /// whose visibility follows the CONTENT area width via the @container query (plan key rules:
 /// rail only at content ≥ 1000px) and the Related card section after the body (brief 07d item 3).
 /// Also pins ruling R3-4-a (TOC links are path-qualified; bare "#id" hrefs would leave the post
-/// page), the highlight.js run after render, and brief 04's page-view beacon on the rebuilt page.
+/// page), the highlight.js run after render, and the page view counted for the rebuilt page.
 ///
 /// Fixture rules (R3.3's hand-off): the shared dev DB accumulates posts across runs, so every
 /// fixture is unique per run and count-free assertions are used where the count is not
@@ -144,23 +144,6 @@ public class PostPageTests : WebTest
     }
 
     [Test]
-    public async Task PostPage_AnonymousVisit_IncrementsViewCountByOne()
-    {
-        // Brief 04's beacon must keep working on the rebuilt page (global constraint). The
-        // helper pattern is AnalyticsViewCountTests's: wait for the beacon response during the
-        // visit, then read the total back from the admin analytics page.
-        var (slug, postId) = await CreatePublishedPostAsync($"R34 Beacon {RunId}", "Beacon fixture body.");
-
-        await using (var anonContext = await Browser.NewContextAsync())
-        {
-            var anonPage = await anonContext.NewPageAsync();
-            await VisitPostCountingBeaconsAsync(anonPage, $"{BaseUrl}/post/{slug}", visits: 1);
-        }
-
-        await AssertTotalViewsAsync(postId, expected: 1);
-    }
-
-    [Test]
     public async Task PostPage_ImageWithMarkdownTitle_IsCaptioned()
     {
         // Spec §5.4 content styling: "images scale to the column (rounded, with a caption from
@@ -179,8 +162,8 @@ public class PostPageTests : WebTest
     {
         // Critical finding (fix round 1): Blazor reuses the page component when navigating
         // post→post (Routes.razor has no @key), so the load must follow the route parameter —
-        // otherwise the related link updates the URL while the old post's content, TOC and
-        // beacon stay behind.
+        // otherwise the related link updates the URL while the old post's content and TOC stay
+        // behind, and the view is counted for the old post.
         await EnsureFixturesAsync();
         await Page.SetViewportSizeAsync(1440, 900);
         await Page.GotoAsync($"{BaseUrl}/post/{_mainSlug}");
@@ -193,8 +176,6 @@ public class PostPageTests : WebTest
         await Expect(Page.Locator(".post-rail .toc__link[aria-current='true']")).ToHaveCountAsync(1);
 
         var relPostId = await PostIdBySlugAsync(_relOneSlug);
-        var beacon = Page.WaitForResponseAsync(r =>
-            r.Url.EndsWith("/api/analytics/pageview") && r.Request.Method == "POST");
 
         // Re-scoped out of .post-rail like the expects above (ruling): Related is a section after
         // the body now, the click semantics are unchanged.
@@ -208,14 +189,9 @@ public class PostPageTests : WebTest
         await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = RelOneTitle, Level = 1 }))
             .ToBeVisibleAsync();
 
-        // Outcome 2: the new post's view is counted — its beacon is sent and accepted.
-        var response = await beacon;
-        Assert.That(response.Status, Is.EqualTo(204), "View beacon was not accepted by the Web app.");
-        Assert.That(response.Request.PostData, Does.Contain(relPostId.ToString()),
-            "the beacon must carry the related post's id, not the previously shown one");
-
+        // Outcome 2: the new post's view is counted (Page is an anonymous reader through WebTest).
         await LoginAsync("admin@example.com", "password");
-        await AssertTotalViewsAsync(relPostId, expected: 1);
+        await AssertTotalViewsEventuallyAsync(relPostId, 1);
     }
 
     /// <summary>
@@ -354,52 +330,11 @@ public class PostPageTests : WebTest
         return await SlugForPostAsync(PostIdFromEditorUrl());
     }
 
-    /// <summary>AnalyticsViewCountTests's fixture pattern: a post of its own, created via the admin UI.</summary>
-    private async Task<(string Slug, Guid PostId)> CreatePublishedPostAsync(string title, string body)
-    {
-        await LoginAsync("admin@example.com", "password");
-        var slug = await PublishPostAsync(title, body);
-
-        await using var response = await Page.APIRequest.GetAsync($"{ApiUrl}/api/posts/{slug}");
-        Assert.That(response.Status, Is.EqualTo(200), "The public API did not return the post.");
-        using var doc = JsonDocument.Parse(await response.TextAsync());
-        return (slug, doc.RootElement.GetProperty("id").GetGuid());
-    }
-
     private async Task<Guid> PostIdBySlugAsync(string slug)
     {
         await using var response = await Page.APIRequest.GetAsync($"{ApiUrl}/api/posts/{slug}");
         Assert.That(response.Status, Is.EqualTo(200), $"The public API did not return the post for slug {slug}.");
         using var doc = JsonDocument.Parse(await response.TextAsync());
         return doc.RootElement.GetProperty("id").GetGuid();
-    }
-
-    /// <summary>AnalyticsViewCountTests's beacon helper pattern: every visit must be counted once.</summary>
-    private static async Task VisitPostCountingBeaconsAsync(IPage page, string url, int visits)
-    {
-        for (var visit = 0; visit < visits; visit++)
-        {
-            var beacon = page.WaitForResponseAsync(r =>
-                r.Url.EndsWith("/api/analytics/pageview") && r.Request.Method == "POST");
-
-            if (visit == 0)
-                await page.GotoAsync(url);
-            else
-                await page.ReloadAsync();
-
-            var response = await beacon;
-            Assert.That(response.Status, Is.EqualTo(204), "View beacon was not accepted by the Web app.");
-        }
-    }
-
-    /// <summary>AnalyticsViewCountTests's assertion pattern: read the total back from the admin page.</summary>
-    private async Task AssertTotalViewsAsync(Guid postId, int expected)
-    {
-        // Route migration (rule 5-sanctioned, disclosed in the commit message): the old
-        // /admin/analytics page is gone; the same step now drives the post's analytics page.
-        await Page.GotoAsync($"{BaseUrl}/admin/posts/{postId}/analytics");
-
-        await Expect(Page.GetByText($"Total views: {expected}", new PageGetByTextOptions { Exact = true }))
-            .ToBeVisibleAsync();
     }
 }

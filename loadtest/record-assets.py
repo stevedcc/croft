@@ -1,6 +1,6 @@
 """Record what a fresh Chromium fetches from the site's own origin for each page: the asset lists
-visit-mix.js replays. Only GET requests to the same origin are kept, so the page-view beacon (a
-POST, which would count a visit) and third-party requests are left out.
+visit-mix.js replays. Only GET requests to the same origin are kept, so third-party requests are left
+out. Post GETs replayed by k6 are not counted as page views: k6's user agent is not a browser's.
 
     pip install playwright && python3 -m playwright install chromium
     python3 loadtest/record-assets.py https://blog.example / /post/hello /category/news > loadtest/assets.json
