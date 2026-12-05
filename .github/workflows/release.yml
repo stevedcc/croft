@@ -134,14 +134,16 @@ jobs:
           context: .
           file: src/${{ matrix.project }}/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          # By digest only, with no tag: the tag job tags it after every smoke leg passed. `push:`
+          # and `tags:` must stay unset: `push` adds a second, tagging exporter, and BuildKit
+          # refuses a tagged ref with push-by-digest.
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           # Provenance comes from actions/attest-build-provenance below (one per image), not from
           # BuildKit's per-platform attestation manifests.
           provenance: false
           sbom: false
           build-args: |
             VERSION=${{ needs.version.outputs.app }}
-          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
 
@@ -172,41 +174,50 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
 
+      # No tag exists yet (the tag job adds them after smoke), so this reads the index by digest.
+      # The platform check also proves that steps.build.outputs.digest is the index's digest.
       - name: Check the pushed index and its signature
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          docker manifest inspect "$IMAGE:$VERSION" | tee manifest.json
+          docker manifest inspect "$IMAGE@$DIGEST" | tee manifest.json
           platforms=$(jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(",")' manifest.json)
           echo "Platforms: $platforms"
           if [[ "$platforms" != "linux/amd64,linux/arm64" ]]; then
-            echo "::error::$IMAGE:$VERSION has platforms '$platforms', expected linux/amd64,linux/arm64"
+            echo "::error::$IMAGE@$DIGEST has platforms '$platforms', expected linux/amd64,linux/arm64"
             exit 1
           fi
           cosign verify "$IMAGE@$DIGEST" \
             --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
+      # digest/<image>.tsv (image, version, digest) is what smoke, tag and release read;
+      # digest/<image>.tags lists the full references the tag job applies, one per line.
       - name: Record the digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           VERSION: ${{ steps.meta.outputs.version }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           mkdir -p digest
           printf '%s\t%s\t%s\n' "$IMAGE" "$VERSION" "$DIGEST" > "digest/${{ matrix.image }}.tsv"
+          printf '%s\n' "$TAGS" > "digest/${{ matrix.image }}.tags"
           {
-            echo "### $IMAGE:$VERSION"
+            echo "### $IMAGE@$DIGEST (tagged $VERSION after smoke)"
             echo
             echo "\`$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # overwrite: a re-run of a leg that failed after its first upload replaces the artifact
+      # instead of failing with "already exists".
       - name: Upload the digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.image }}
-          path: digest/${{ matrix.image }}.tsv
+          path: digest/${{ matrix.image }}.*
           retention-days: 7
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload the provenance bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -215,6 +226,7 @@ jobs:
           path: provenance/croft-${{ matrix.image }}-*.sigstore.json
           retention-days: 7
           if-no-files-found: error
+          overwrite: true
 
   # Runs each pushed image per architecture with no database, API or IdP: /health/live answers
   # from the process alone (both apps) and names the version the app was built as
@@ -226,6 +238,9 @@ jobs:
   smoke:
     name: Smoke (${{ matrix.image }}, ${{ matrix.arch }})
     needs: [version, image]
+    # `docker image inspect --platform` needs API 1.49, that is Docker >= 28.1
+    # (docs.docker.com/reference/cli/docker/image/inspect, "API 1.49+"). ubuntu-24.04 ships 28.0.4,
+    # so don't pin this job to it; ubuntu-latest (26.04) has 29.x.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -265,8 +280,10 @@ jobs:
           IFS=$'\t' read -r image version digest < "digest/$APP.tsv"
           ref="$image@$digest"
           docker pull --quiet --platform "linux/$ARCH" "$ref"
-          # --platform: with the containerd image store (Docker 29 on ubuntu-26.04), a plain inspect of
-          # a multi-platform ref reads the index, which has no Os/Architecture, and prints "/".
+          # --platform: without it, `docker image inspect` of a multi-platform reference picks the
+          # HOST's platform entry of the index (moby daemon/containerd, the platform matcher). On an
+          # amd64 runner after an arm64-only pull, that entry's config isn't in the local store, so
+          # the format prints empty fields, "/". That is why only the arm64 legs failed without it.
           actual=$(docker image inspect --platform "linux/$ARCH" --format '{{.Os}}/{{.Architecture}}' "$ref")
           echo "Pulled $ref as $actual"
           if [[ "$actual" != "linux/$ARCH" ]]; then
@@ -320,10 +337,139 @@ jobs:
             exit 1
           fi
 
+      # The leg's LAST step, so only a leg that passed records itself: the tag job requires all
+      # four markers, each naming the digest it ran. The needs: graph alone is not the gate, because
+      # a single job can be re-run on its own and keeps the other jobs' earlier results.
+      - name: Record the passing leg
+        env:
+          APP: ${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          IFS=$'\t' read -r _ _ digest < "digest/$APP.tsv"
+          mkdir -p smoke
+          printf '%s\n' "$digest" > "smoke/$APP-$ARCH.digest"
+
+      - name: Upload the smoke marker
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ matrix.image }}-${{ matrix.arch }}
+          path: smoke/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  # Tags only the digests every smoke leg ran, and only as those exact digests. Before this job the
+  # run's images carry no version tag (only the `sha256-…` referrers fallback tag that cosign and
+  # attest add, which no ImagePolicy selects), so Flux deploys nothing. `needs: smoke` waits for all four legs,
+  # but a single job can be re-run on its own, so the job also checks the four smoke markers.
+  # One job for both images keeps the window in which croft-api and croft-web differ short.
+  # On the test path the run ends here (no Release); `base` (item 2) follows on both paths.
+  tag:
+    name: Tag
+    needs: [image, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download the digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digest
+          merge-multiple: true
+
+      - name: Download the smoke markers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: smoke-*
+          path: smoke
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Exactly one source, no --annotation, no --platform: then `imagetools create` carbon-copies
+      # the index (docs: "If only one source is specified and that source is a manifest list or
+      # image index, create performs a carbon copy"; buildx util/imagetools/create.go `combine`:
+      # "on single source, return original bytes"). The --dry-run pre-check proves it before any
+      # push, so a buildx that rewrote the index fails here with no tag pushed.
+      - name: Tag the tested digests
+        run: |
+          set -euo pipefail
+          # The CLI floats with the runner image; the dry-run pre-check is what makes that safe.
+          docker buildx version
+
+          # 1. Every leg passed for exactly the digest recorded in this attempt (fail closed).
+          for app in api web; do
+            IFS=$'\t' read -r image version digest < "digest/$app.tsv"
+            for arch in amd64 arm64; do
+              marker="smoke/$app-$arch.digest"
+              [[ -f "$marker" ]] || { echo "::error::no passing smoke leg for $app/$arch"; exit 1; }
+              [[ "$(cat "$marker")" == "$digest" ]] || { echo "::error::smoke $app/$arch ran $(cat "$marker"), not $digest"; exit 1; }
+            done
+          done
+
+          # The run's own tag is $image:$version (X.Y.Z, X.Y.Z-pre, or ci-test-<sha7>): no other run writes
+          # it, so it is checked strictly. X.Y and latest are shared between releases (last writer wins,
+          # README), so they are only reported.
+          # The sha256 of a tag's raw manifest bytes. `imagetools inspect --raw` prints the bytes with no
+          # added newline (buildx v0.39.1 util/imagetools/printers.go:67), so the file's hash is the digest.
+          # Fails, printing nothing, if the tag can't be read: missing, or any registry/auth error.
+          # THE rule for every call site (here and in `base`): the caller prints the ::error::, because
+          # `got=$(digest_of …)` captures stdout and would swallow a line printed in here.
+          digest_of() {
+            docker buildx imagetools inspect --raw "$1" > raw.json || return 1
+            echo "sha256:$(sha256sum raw.json | cut -d' ' -f1)"
+          }
+
+          # 2. Before any push: what imagetools would publish must be the tested bytes, for both images.
+          for app in api web; do
+            IFS=$'\t' read -r image version digest < "digest/$app.tsv"
+            mapfile -t tags < "digest/$app.tags"
+            own="$image:$version"
+            printf '%s\n' "${tags[@]}" | grep -qxF "$own" || { echo "::error::the run's own tag $own is not among the recorded tags"; exit 1; }
+            for t in "${tags[@]}"; do
+              [[ "$t" == "$image:"* ]] || { echo "::error::'$t' is not a tag of $image"; exit 1; }
+            done
+            # --dry-run prints the bytes it would push plus one newline (fmt.Printf("%s\n", dt)): drop it.
+            docker buildx imagetools create --dry-run --tag "$own" "$image@$digest" > dry.json \
+              || { echo "::error::imagetools create --dry-run failed for $image@$digest"; exit 1; }
+            would_be="sha256:$(head -c -1 dry.json | sha256sum | cut -d' ' -f1)"
+            [[ "$would_be" == "$digest" ]] || { echo "::error::imagetools would publish $would_be for $image, not the tested $digest"; exit 1; }
+          done
+
+          # 3. Push the tags, then read them back: the own tag strictly, the shared ones as a notice.
+          echo "### Tagged after smoke" >> "$GITHUB_STEP_SUMMARY"
+          for app in api web; do
+            IFS=$'\t' read -r image version digest < "digest/$app.tsv"
+            mapfile -t tags < "digest/$app.tags"
+            own="$image:$version"
+            args=(); for t in "${tags[@]}"; do args+=(--tag "$t"); done
+            docker buildx imagetools create "${args[@]}" "$image@$digest"
+            for t in "${tags[@]}"; do
+              got=$(digest_of "$t") || { echo "::error::$t does not exist or could not be read"; exit 1; }
+              echo "$t -> $got"
+              echo "- \`$t\` -> \`$got\`" >> "$GITHUB_STEP_SUMMARY"
+              if [[ "$got" != "$digest" ]]; then
+                if [[ "$t" == "$own" ]]; then echo "::error::$t points at $got, not the tested $digest"; exit 1; fi
+                echo "::notice::$t points at $got: another release tagged it after this one (shared tag, last writer wins)"
+              fi
+            done
+          done
+
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [image, smoke]
+    needs: [image, smoke, tag]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
