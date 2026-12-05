@@ -2,12 +2,15 @@
 
 *Amendment history: round 1 at 1f07228 (drafted against f51a113). Round 2 (2851836) folded in the
 GLM r1 and MiMo r1 reviews and #137's review notes for #135; the branch has origin/main 52f90e0
-merged in, and line numbers are those of that tree. Round 3 (this text): controller ruling, so the
+merged in, and line numbers are those of that tree. Round 3 (d71a384): controller ruling, so the
 implementer never touches GitHub; pushes, dispatches, re-runs and branch clean-up are the
-controller's, at hand-off points H1-H8 (d71a384). Round 4 (this text) folds in MiMo r2: strict
-read-back only for the run's own tag (I1), re-running pre-change runs (I2), the dispositions table
-(I3), the workaround-register reasoning (I4) and the minors M1-M5; GLM r2 is still to come. Round 5: owner decision (2026-12-05) on the
-workaround register recorded; owner action 5 removed.*
+controller's, at hand-off points H1-H8. Round 4 (8e5aa7b) folded in MiMo r2: strict read-back only
+for the run's own tag (I1), re-running pre-change runs (I2), the dispositions table (I3), the
+workaround-register reasoning (I4) and the minors M1-M5. Round 5 (4ae9102): the owner's decision
+(2026-12-05) on the workaround register; owner action 5 removed. Round 6 (this text) folds in GLM
+r2: error text that survives `$(…)` (I1), item 3 moved into H7 so that H7 crosses a real
+`release.yml` change (I2), and M1-M9. `release.yml` and `auto-release.yml` are unchanged on main
+up to 3d533aa (#145 touched only `scorecard.yml` and an unrelated README section).*
 
 Read AGENTS.md first and follow it. One commit per item. Every item is a workflow or its docs,
 which can't be unit tested. Per rule 1, the evidence is real GitHub runs: run URLs, `gh run view`
@@ -34,8 +37,9 @@ that is a finding to debug (`systematic-debugging`), not a step to skip.
 
 Because the commits are pushed before their runs exist, the run evidence can't sit in each item's
 commit message. Each item's message describes the change and names its hand-offs. **All quoted run
-evidence goes into one final `git commit --allow-empty` "Brief 20b: release-gate run evidence"**,
-after item 3, and your final report repeats it.
+evidence goes into one final `git commit --allow-empty -F <file>` "Brief 20b: release-gate run
+evidence"**, after H7, and your final report repeats it. **Item order:** item 1, item 2 and item 3 are
+committed at H1, H5 and H7.
 
 What the controller does, and never more:
 - pushes exactly the sha you report as `brief/20b`, over SSH: you commit on the local branch
@@ -52,14 +56,16 @@ Nobody pushes a tag, dispatches on a tag or runs `auto-release.yml` with `dry_ru
 brief. Nobody pushes `main`, creates `released`, deletes GHCR versions, or changes settings,
 rulesets or secrets.
 
-Three things are proven only at the next real release, by the controller: item 2 on a stable tag,
+Two things are proven only at the next real release, by the controller: item 2 on a stable tag,
 and the `X.Y.Z`/`X.Y`/`latest` tags of item 1. No `src/` change, so no E2E run.
 
 ### Hand-off points, in order
 
 Every hand-off asks the controller for the same outputs on the run (`<sha7>` is the short sha of
 the dispatched commit):
-- `gh run view <id> --repo stevedcc/croft --json jobs,attempt --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`;
+- `gh run view <id> --repo stevedcc/croft --json jobs,attempt --jq '.jobs[] | [.databaseId, .name, .conclusion, .startedAt, .completedAt] | @tsv'`;
+- `git ls-remote https://github.com/stevedcc/croft refs/heads/released refs/heads/ci-test-released`, before
+  and after the run. `released` must stay absent throughout (it is the owner's, owner action 1);
 - `gh run download <id> -n digest-api -n digest-web`, which gives the `.tsv` digests;
 - for `croft-api` and `croft-web`:
   `gh api --paginate /users/stevedcc/packages/container/croft-<x>/versions --jq '.[] | select((.metadata.container.tags | index("ci-test-<sha7>")) or .name == "<digest>") | [.name, .created_at, .updated_at, (.metadata.container.tags | join(","))] | @tsv'`;
@@ -81,11 +87,16 @@ The hand-offs:
 - **H2, break-it-once A, three attempts of one run.** You commit throwaway A. The controller pushes
   and dispatches. Then:
   - after attempt 1, the controller collects the outputs and re-runs only `Tag`
-    (`gh run rerun <id> --job <Tag's databaseId>`). If GitHub refuses to re-run a skipped job,
-    the controller reports the exact error text instead: that is the attempt-2 evidence (a lone
-    re-run was impossible), and the next step goes ahead;
+    (`gh run rerun --job <Tag's databaseId>`; `--job` takes the job id, not the run id). If GitHub
+    refuses to re-run a skipped job, the controller reports the exact error text instead: that is
+    the attempt-2 evidence (a lone re-run was impossible), and the next step goes ahead;
   - after attempt 2, outputs again, then `gh run rerun <id> --failed`;
-  - after attempt 3, outputs again.
+  - after attempt 3, outputs again;
+  - **if attempt 3 doesn't re-run the four smoke legs** (GLM r2 M4: after a lone `Tag` attempt,
+    GitHub might not count attempt 1's legs as failed), the controller reports exactly what GitHub
+    did and does nothing else. You record it as a finding against the README's flake-recovery
+    promise and stop for the controller. Don't invent another re-run recipe; the README text depends
+    on what really works.
 - **H3, break-it-once B.** You commit the revert of A and then throwaway B. The controller pushes
   and dispatches.
 - **H4, break-it-once C.** You commit the revert of B and then throwaway C. The controller pushes
@@ -99,14 +110,21 @@ The hand-offs:
     `…/v0.7.15...v0.7.13 --jq .status`.
 - **H6, break-it-once D.** You commit throwaway D. The controller runs `git ls-remote` for
   `ci-test-released`, pushes, dispatches, and runs `git ls-remote` again after the run.
-- **H7, the `workflows`-permission test.** You commit the revert of D. The controller pushes and
+- **H7, the `workflows`-permission test, and the final tree.** You commit the revert of D and then
+  **item 3**, so that the range `base` fast-forwards over changes `release.yml`'s content for real
+  (the header comment), not just a change and its revert (GLM r2 I2). The controller pushes and
   dispatches.
-  - `base` must fast-forward `ci-test-released` across commits that changed `release.yml`.
+  - `base` must fast-forward `ci-test-released` from H5's commit to this one. Quote
+    `git diff --stat <H5 sha> <H7 sha> -- .github/workflows/release.yml`, which must be non-empty.
   - **Extra outputs:** `base`'s full log, and `git ls-remote` for `ci-test-released`.
-- **H8, clean-up and PR.** You commit item 3 and the evidence commit, then report.
+  - The final tree is this one: H8 adds only an empty commit, so the dispatched tree is the tree
+    that merges (GLM r2 M9).
+- **H8, clean-up and PR.** You commit the evidence commit (`--allow-empty`), then report.
   - The controller deletes `ci-test-released` (`git push origin --delete ci-test-released`) and
     pushes `brief/20b`.
   - The controller opens one draft PR. Its eventual merge must be a merge commit.
+  - **If the brief stops at any earlier hand-off,** the controller still deletes
+    `ci-test-released` (GLM r2 M6).
 
 **Precondition (met as of 52f90e0):** the arm64 smoke fix #137 (merge 4c9064a, `--platform` on
 `docker image inspect`) is on `origin/main` and merged into this branch (8ebc76a). Check it:
@@ -250,8 +268,9 @@ The `smoke` job keeps running `$image@$digest` from the artifact. Changes:
 ### 1d. A new `tag` job: one job, both images, fail closed
 
 ```yaml
-  # Tags only the digests every smoke leg ran, and only as those exact digests. Nothing on GHCR
-  # carries a tag (so Flux deploys nothing) before this job. `needs: smoke` waits for all four legs,
+  # Tags only the digests every smoke leg ran, and only as those exact digests. Before this job the
+  # run's images carry no version tag (only the `sha256-…` referrers fallback tag that cosign and
+  # attest add, which no ImagePolicy selects), so Flux deploys nothing. `needs: smoke` waits for all four legs,
   # but a single job can be re-run on its own, so the job also checks the four smoke markers.
   # One job for both images keeps the window in which croft-api and croft-web differ short.
   # On the test path the run ends here (no Release); `base` (item 2) follows on both paths.
@@ -286,10 +305,12 @@ done
 # The run's own tag is $image:$version (X.Y.Z, X.Y.Z-pre, or ci-test-<sha7>): no other run writes
 # it, so it is checked strictly. X.Y and latest are shared between releases (last writer wins,
 # README), so they are only reported.
-digest_of() {  # the sha256 of a tag's raw manifest bytes; fails if the tag doesn't exist
-  docker buildx imagetools inspect --raw "$1" > raw.json || { echo "::error::$1 does not exist"; return 1; }
+digest_of() {  # the sha256 of a tag's raw manifest bytes; fails (prints nothing) if it doesn't exist
+  docker buildx imagetools inspect --raw "$1" > raw.json || return 1
   echo "sha256:$(sha256sum raw.json | cut -d' ' -f1)"
 }
+# Callers print the error themselves: `got=$(digest_of …)` captures stdout, so an ::error:: line
+# printed inside the function would be swallowed (GLM r2 I1).
 
 # 2. Before any push: what imagetools would publish must be the tested bytes, for both images.
 for app in api web; do
@@ -313,7 +334,7 @@ for app in api web; do
   args=(); for t in "${tags[@]}"; do args+=(--tag "$t"); done
   docker buildx imagetools create "${args[@]}" "$image@$digest"
   for t in "${tags[@]}"; do
-    got=$(digest_of "$t")
+    got=$(digest_of "$t") || { echo "::error::$t does not exist"; exit 1; }
     echo "$t -> $got"
     if [[ "$got" != "$digest" ]]; then
       if [[ "$t" == "$own" ]]; then echo "::error::$t points at $got, not the tested $digest"; exit 1; fi
@@ -361,6 +382,8 @@ docker/buildx at tag **v0.39.1**, the version on `ubuntu-latest` today):
 - **The residual, stated honestly:** if a push itself fails half-way (a registry error between two
   tags), some tags may exist. Each of them points at the tested, signed digest: the pre-check
   passed, and every tag gets the same bytes.
+- **A failure between the two images** leaves `croft-api` at N and `croft-web` at N-1 until
+  "Re-run failed jobs" repairs it. Both are tested images, but the pair is mixed (GLM r2 M2).
 
 ### 1e. `release` needs `tag`
 
@@ -396,14 +419,15 @@ one page can miss the digest (GLM F14). `<sha7>` is the dispatched commit's shor
   Hand-off H2.
 - **Attempt 1:** all four `Smoke` legs fail ("the image reports version …") and `Tag` is skipped.
   For both packages, no version carries `ci-test-<sha7>`:
-  `gh api --paginate … --jq '[.[] | select(.metadata.container.tags | index("ci-test-<sha7>"))] | length'`
-  gives `0`. The untagged index named after the recorded digest exists
+  `gh api --paginate … --jq '.[] | select(.metadata.container.tags | index("ci-test-<sha7>")) | .name'`
+  prints nothing. Don't use `length`: with `--paginate`, `--jq` runs per page and prints one `0`
+  per page. The untagged index named after the recorded digest exists
   (`select(.name == "<digest>") | .metadata.container.tags` gives `[]` or only a `sha256-…` tag).
 - **Attempt 2:** re-run **only** `Tag`
   (the controller, in H2). Quote what GitHub
   does, skipped or run. If it ran, the marker check must refuse ("no passing smoke leg"). Either
   way, `ci-test-<sha7>` is still absent.
-- **Attempt 3:** "re-run failed jobs" (the controller, in H2). The smoke legs pass (attempt ≠ 1), and `Tag` tags
+- **Attempt 3:** "Re-run failed jobs" (the controller, in H2). The smoke legs pass (attempt ≠ 1), and `Tag` tags
   **the same digest** as attempt 1: quote the `.tsv` digest from both attempts and the tag's
   `.name`. This proves the README's flake-recovery promise.
 - **Revert** the throwaway commit with `git revert`, keeping both in history so the cited sha stays
@@ -488,8 +512,9 @@ then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail
   tag** `$image:$version` must resolve to the recorded digest, using the same `digest_of` as `tag`
   (raw bytes into a file, then `sha256sum`). Shared tags (`X.Y`, `latest`) are not checked here: a
   newer release may own them by now.
-  - A missing tag fails with `::error::<ref> does not exist`, because `digest_of` handles the failed
-    inspect itself rather than letting `set -e` end the script silently.
+  - A missing tag fails with `::error::<ref> does not exist`. The caller prints it
+    (`got=$(digest_of "$own") || { echo "::error::$own does not exist"; exit 1; }`), because
+    `$(…)` would swallow a line printed inside the function (GLM r2 I1).
   - A wrong digest fails with `::error::<ref> points at <got>, not the tested <digest>`.
   - So a lone re-run of `base` after a red `tag` moves nothing.
 - **The target commit.**
@@ -514,6 +539,9 @@ then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail
        $current", done.
      - `diverged` → `::error::`, exit 1. Releases are commits of linear `main`, so this means
        something is wrong.
+     - anything else (`*)`) → `::error::unexpected compare status '$status'`, exit 1. The REST
+       API's enum has only the four above, but a green job that didn't move the branch must be
+       impossible (GLM r2 M1).
   4. After 3 attempts without success → `::error::`, exit 1. Quote the last `gh api` error in the
      log: if it names the `workflows` permission, that is the open risk above.
 - **Step summary:** `$BRANCH: <old> -> <new> ($GITHUB_REF_NAME)`.
@@ -522,17 +550,22 @@ then one script step with `GH_TOKEN: ${{ github.token }}` and `set -euo pipefail
 
 1. **H5: the first run with this commit creates `ci-test-released`.** Quote `base`'s log and
    `git ls-remote origin refs/heads/ci-test-released`, whose sha equals the dispatched commit.
-2. **The fast-forward over a workflow change.** Make a throwaway commit **that changes
-   `release.yml`** (break-it-once D, below) and revert it; H7 runs on the revert.
-   - `base` must fast-forward `ci-test-released` across commits that changed
-     `.github/workflows/release.yml`. Quote the `compare` status `ahead` and the new sha.
+2. **The fast-forward over a workflow change (H7).** H7's commit (revert of D, then item 3) is the
+   target, so the range from H5's commit changes `release.yml`'s content (item 3's header comment)
+   as well as containing D and its revert.
+   - `base` must fast-forward `ci-test-released` across that range. Quote the `compare` status
+     `ahead`, the new sha, and the non-empty `git diff --stat` above.
    - If GitHub refuses with the `workflows` permission message, stop and report with the run URL.
 3. **Break-it-once D: the guard refuses untagged images.**
    - **The throwaway commit** sets `base`'s `needs: [image]` and makes smoke fail
      (`EXPECTED_VERSION: …-broken`), so `tag` never runs. Hand-off H6.
    - **Expected:** `base` fails with `::error::ghcr.io/stevedcc/croft-api:ci-test-<sha7> does not exist`,
      and `ci-test-released` doesn't move: quote `git ls-remote` before and after.
-   - **Revert** the throwaway commit. The run on the revert (H7) is step 2.
+   - **Revert** the throwaway commit at H7, together with item 3 (step 2).
+   - **Not covered by a break-it-once** (GLM r2 M7, accepted): the guard's wrong-digest branch, and
+     `behind` on a real move. The guard's two branches share `digest_of` and differ only in the
+     comparison. `behind` is checked read-only through the compare API (step 4). Say so in the
+     evidence commit.
 4. **The `behind` and `ahead` paths against the live API, read-only (the controller, in H5):** `compare` for
    `v0.7.13...v0.7.15` (`ahead`) and `v0.7.15...v0.7.13` (`behind`) and quote the statuses.
 5. **actionlint** again.
@@ -565,8 +598,12 @@ F5):
 - **A red release:**
   - Its `vX.Y.Z` git tag stays, because the ruleset protects it.
   - If the failure was a flake, use **Re-run failed jobs**: smoke runs again, and `tag` tags the
-    same tested digest. **Re-run all jobs** is always safe too: it rebuilds, so it makes a new
-    digest, which is smoke-tested again.
+    same tested digest.
+  - **Re-run all jobs** is safe for production too: it rebuilds, and the new digest is smoke-tested
+    again before anything is tagged. But on a run whose GitHub Release already exists, it re-tags
+    `X.Y.Z` to the new digest, and `GitHub Release` then fails (the Release exists), so the run ends
+    red. The Release body and its bundle assets still name the old digest. Prefer "Re-run failed
+    jobs" (GLM r2 M3).
   - Otherwise, fix it on `main` and release the next patch. `auto-release` counts from the highest
     git tag, so the red version number is skipped.
 - **Never dispatch, and never re-run in any form, a `release.yml` run whose workflow predates this
@@ -587,7 +624,12 @@ F5):
   once can leave them on the older version (MiMo F6, GLM F6). Flux is unaffected: the ImagePolicy
   picks the highest semver tag, and `released` only moves forward. There is no `concurrency:`
   group, because a group keeps one pending run and would cancel a queued release.
-- **The test path paragraph:** `ci-test-<short sha>` too appears only after its smoke legs passed.
+- **The test path paragraph:**
+  - `ci-test-<short sha>` too appears only after its smoke legs passed;
+  - a test build also moves the branch `ci-test-released`, never `released`. Delete
+    `ci-test-released` after testing (GLM r2 M6).
+- **0.7.14, 0.7.15 and 0.7.16 were deployed without a passing smoke run.** List them in the README
+  as untested releases (GLM r2 M8).
 
 AGENTS.md already points at README "Releases"; no change there.
 
@@ -605,15 +647,19 @@ In the report, list:
 
 ## Owner actions (not the agent's; the orchestrator relays them)
 
-1. **Right after the merge:** create `released` at the commit of the newest stable tag, which is
-   what the base follows today (v0.7.18 now):
+1. **Before the merge (a precondition of merging the PR, GLM r2):** create `released` at the commit
+   of the newest stable tag, which is what the base follows today (v0.7.18 now):
    `gh api -X POST repos/stevedcc/croft/git/refs -f ref=refs/heads/released -f sha=$(git rev-parse vX.Y.Z^{commit})`.
    Owner, or the orchestrator with the owner's yes. Otherwise a red first release after the merge
    repeats the incident with nothing to switch to (GLM F3, MiMo F4).
-2. **Immediately after that,** in `~/sites/flux/bootstrap/apps/crawford-dev.yaml`, GitRepository
+   - Between this and the merge, a release made with the old workflow leaves the base where it is
+     while the images move ahead. That is the safe direction: an old base with a new image only
+     delays a rollout. The first release after the merge moves the base again.
+2. **Then, still before the merge,** in `~/sites/flux/bootstrap/apps/crawford-dev.yaml`, GitRepository
    `croft`: replace `ref: semver: ">=0.6.8"` with `ref: branch: released`, and update its comments
    (the header's "the base follows the tag by semver", and "To hold a version, replace this with
-   `tag: vX.Y.Z`", which stays true). Track this as a follow-up issue of the merge, not a footnote.
+   `tag: vX.Y.Z`", which stays true). Check that the `croft` GitRepository is Ready on `released`
+   before merging.
 3. **Recommended:** a ruleset on `refs/heads/released` with `deletion` and `non_fast_forward` only.
    No `update`, `pull_request` or `required_status_checks` rule: any of those blocks the workflow
    (GLM F10).
@@ -627,6 +673,9 @@ In the report, list:
 5. **After the merge, never re-run (in any form) or dispatch a `release.yml` run from before the
    merge,** red v0.7.14-v0.7.16 included: the old workflow tags before smoke. Their runs stay
    re-runnable for 30 days after they ran.
+   - **Optional, the owner's call (GLM r2 M8):** delete those pre-merge runs (`gh run delete <id>`)
+     so they can't be re-run at all. This loses their logs, including the record of the #135
+     incident, so keep the red runs' URLs and failing lines in #135 first.
 6. **`~/sites/crawford.dev`:**
    - its README ("A Croft release deploys itself") and `kustomization.yaml`'s comment on `croft`
      describe the base ref;
@@ -684,6 +733,32 @@ MiMo r2:
 - **M3:** `digest_of`'s error text, and the stop rule at any hand-off.
 - **M4:** the raw-bytes read-back, and the newline comment.
 - **M5:** the controller pushes the reported sha.
+
+GLM r2 (reviewed 8e5aa7b):
+- **I1:** callers print the `::error::` (1d, `base` guard). H6's expected text is now obtainable.
+- **I2:** item 3 is committed at H7, so H7's range changes `release.yml` content; H7 quotes the
+  non-empty diff.
+- **M1:** the `*)` arm in `base`.
+- **M2:** the mixed api/web state, documented next to 1d's residual.
+- **M3:** README: "Re-run all jobs" on a released tag ends red at `GitHub Release`, and the Release
+  keeps the old digest.
+- **M4:** H2's rule if attempt 3 doesn't re-run the legs: report and stop, no improvised recipe.
+- **M5:**
+  - (a) amendment history fixed;
+  - (b) **rejected as of 4ae9102.** At 8e5aa7b the disposition said action 6, which was right then.
+    Round 5 removed the register action, so the never-re-run rule is now owner action 5 and the
+    disposition says 5;
+  - (c) "Two things";
+  - (d) the per-page `length` replaced by a listing that must be empty;
+  - (e) `gh run rerun --job <job id>`;
+  - (f) the `tag` comment mentions the `sha256-…` fallback tag.
+- **M6:** README, and clean-up at any stop.
+- **M7:** noted in item 2's evidence.
+- **M8:** an optional owner action, and the untested 0.7.14-0.7.16 in the README.
+- **M9:** the final tree is the one H7 dispatched.
+- **Cheap additions:** `databaseId` in the job table; `ls-remote` of `released` and
+  `ci-test-released` before and after each run.
+- **Upgrade path:** owner actions 1-2 are now preconditions of the merge.
 
 ## Out of scope
 
