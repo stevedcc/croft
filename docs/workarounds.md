@@ -15,12 +15,14 @@ keep anyway, or an ordinary use of a documented API is not a workaround; the clo
 
 ## Written against
 
-.NET 11.0.0 (SDK 11.0.100, `aspnet`/`sdk` images 11.0.0) with the EF Core family on 11.0.0-rc.3.26522.148
-(EF Core, Relational, Design, Tools, `dotnet-ef`, DataProtection.EntityFrameworkCore; held there by
-Npgsql.EntityFrameworkCore.PostgreSQL 11.0.0-rc.3, which pins EF Core exactly, and they move together
-once Npgsql 11 GA ships; Npgsql 10.0.3), MudBlazor 9.11.0, Markdig 1.5.0, Playwright
+.NET 11.0.0 (SDK 11.0.100; `sdk` image SDK 11.0.100, `aspnet` image runtime 11.0.0) with the
+EF Core family on 11.0.0 (EF Core, Relational, Design, Tools, `dotnet-ef`,
+DataProtection.EntityFrameworkCore and Npgsql.EntityFrameworkCore.PostgreSQL), Npgsql 11.0.0
+(the driver, through the EF provider), Npgsql.OpenTelemetry 11.0.0,
+Microsoft.Extensions.Http.Resilience 11.0.1, MudBlazor 9.11.0, Markdig 1.5.0, Playwright
 1.64.1, Testcontainers 4.16.0, bUnit 2.12.5, xunit.v3 4.0.2 (the `xunit.v3.mtp-off` package,
-runner 4.0.1), NUnit 5.0.0 (NUnit3TestAdapter 6.3.1), Microsoft.NET.Test.Sdk 18.11.0, Postgres 18.
+runner 4.0.1), NUnit 5.0.0 (NUnit3TestAdapter 6.3.1), Microsoft.NET.Test.Sdk 18.12.0,
+Postgres 18.
 The first sweep covered `blog-framework` at 998583c (2026-10-16) on .NET 10.0.13 (SDK 10.0.401);
 brief 16a walked every entry on 11.0 RC 2 (each entry's "Re-checked on 11.0 RC 2" note says what
 was run); brief 16b moved the test tooling to the versions above (W-063 retired, W-062 re-checked
@@ -29,7 +31,12 @@ names every SDK or image update (W-104, W-088, W-082, see their "Re-checked on 1
 the rest are covered by the full suites passing on RC 3. The move to 11.0 GA (2026-11-11) re-ran
 the same three (see their "Re-checked on 11.0 GA" notes; W-104 needed the GA property name) and
 changed W-058 (the circuit client's long-polling order); the rest are covered by the full suites
-passing on GA.
+passing on GA. The move of the EF Core family from 11.0 RC 3 to 11.0.0 GA (brief 21a, 2026-12) also took the
+Npgsql driver from 10.0.3 to 11.0.0 (the GA provider depends on it) and re-ran every entry
+whose upgrade check names EF Core, EF migrations, Npgsql, DataProtection.EntityFrameworkCore,
+OpenTelemetry or the resilience handler (W-021, W-022, W-028, W-029, W-030, W-031, W-032,
+W-033, W-035, W-050, W-054, W-059, W-060, W-080, W-093, W-100, W-102; see their "Re-checked
+on EF Core 11.0 GA (21a)" notes); the rest are covered by the full suites passing on it.
 
 ## How to use it on an upgrade
 
@@ -41,8 +48,10 @@ that notices; follow the check it describes. After an upgrade, change the versio
 
 The test names under "Fails without it" come from the first sweep (comments, code shape and the
 tests that cover the area). Nobody has yet removed each workaround and watched that test fail.
-Only W-050 was verified (a probe on 2026-10-16 showed the DTO-level `Where` does not translate);
-every other check is a lead, not proof. W-025 and W-049 are known to have no confirmed failing
+W-050 was verified by a probe on 2026-10-16 (the DTO-level `Where` does not translate), and
+an entry whose "Re-checked" note says the workaround was removed and a named test then
+failed is verified by that probe; a probe whose tests still passed proves nothing (W-012,
+W-025), and every other check is a lead, not proof. W-025 and W-049 are known to have no confirmed failing
 test. When you walk an entry, remove the code, run the test, and write down what happened.
 
 ## The marker
@@ -231,14 +240,14 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** EF's migration lock is released at each migration's commit while the pending list is computed once, so two concurrent `Migrate` runs over a chain replay the same migration and collide on DDL; wrapping `Migrate` in an outside transaction triggers `MigrationsUserTransactionWarning` and disables the lock. Npgsql's default 30 s command timeout would fail a queued migrator's wait.
 - **Our code:** `BackgroundJobLock.RunAsync` takes `pg_advisory_lock` on a pinned-open connection with a manual unlock; `AcquireAsync` lifts the command timeout (`SetCommandTimeout(0)`) around the acquire only; both apps' `MigrationRunner.RunAsync` call it. Also described in AGENTS.md "Migrations" and the init containers in `k8s/`.
 - **Fails without it:** `Croft.Api.Tests` `ConcurrentMigrationTests`, `Croft.Web.Tests` `ConcurrentWebMigrationTests` (they force the overlap with interceptors, see W-060), `BackgroundJobLockTests` (35 s `pg_sleep` hold).
-- **Upgrade check:** a change in EF migration locking (for example EF 11 locking the whole run) makes the wrapper redundant. **Re-checked on 11.0 RC 2 (16a):** still needed: with both `MigrationRunner`s calling `MigrateAsync` directly, `ConcurrentMigrationTests` ("42701: column \"Kind\" of relation \"Posts\" already exists") and `ConcurrentWebMigrationTests` ("42P07: relation \"UserSessions\" already exists") fail on EF Core 11 RC 2: EF 11 still locks per migration.
+- **Upgrade check:** a change in EF migration locking (for example EF 11 locking the whole run) makes the wrapper redundant. **Re-checked on 11.0 RC 2 (16a):** still needed: with both `MigrationRunner`s calling `MigrateAsync` directly, `ConcurrentMigrationTests` ("42701: column \"Kind\" of relation \"Posts\" already exists") and `ConcurrentWebMigrationTests` ("42P07: relation \"UserSessions\" already exists") fail on EF Core 11 RC 2: EF 11 still locks per migration. **Re-checked on EF Core 11.0 GA (21a):** still needed: with both `MigrationRunner`s calling `MigrateAsync` directly, `ConcurrentMigrationTests` fails with "42701: column \"Kind\" of relation \"Posts\" already exists" (the runs held by `RendezvousCommandInterceptor`, which holds each run's first command until the other run's has arrived, keyed on the `DbContext`) and `ConcurrentWebMigrationTests` fails with "42P07: relation \"UserSessions\" already exists" (the runs held by `MidChainRendezvousInterceptor`, keyed on command text): EF Core 11.0.0 still locks per migration. With the lock back, both classes and `BackgroundJobLockTests` (which runs the lock primitive the probe leaves in place) pass.
 
 ### W-022: The LISTEN/NOTIFY cache listener
 
 - **Library:** Npgsql delivers notifications only while the connection is waiting or active; notifications sent while it was down are lost; the `Notification` event is synchronous, so nothing may block in it.
 - **Our code:** `CacheListenerService` listens on its own connection outside EF's pool (own Application Name, `KeepAlive = 15`), hands each notification to a `Channel<CacheGroup>` drained on a background loop, clears the whole cache after every (re)connect `LISTEN`, and reconnects with backoff.
 - **Fails without it:** `PublicReadCacheTests` and `ReadReplicaRoutingTests`.
-- **Upgrade check:** an Npgsql major upgrade can change `Notification` or `WaitAsync` semantics. **Re-checked on 11.0 RC 2 (16a):** Npgsql 10.0.3 (the ADO driver; only the EF provider moved to 11) is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** an Npgsql major upgrade can change `Notification` or `WaitAsync` semantics. **Re-checked on 11.0 RC 2 (16a):** Npgsql 10.0.3 (the ADO driver; only the EF provider moved to 11) is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on EF Core 11.0 GA (21a):** still needed: Npgsql moved 10.0.3 → 11.0.0 (through the EF provider); the Npgsql 11 release notes name no `Notification` or `WaitAsync` change; `PublicReadCacheTests`, `ReadReplicaRoutingTests`, `CacheListenerConnectionStringTests` and `CacheListenerConnectTests` pass.
 
 ### W-023: Loads in `OnParametersSetAsync` keyed on the URL, `[PersistentState]`
 
@@ -280,63 +289,63 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** key rings are isolated by application name, so importing file keys into the database ring keeps cookies readable only under the same name; the key table has the shape of the framework's `DataProtectionKey` entity.
 - **Our code:** `Program.cs` calls `SetApplicationName("blog-web")` on both the file and the EF ring; `DataProtectionKeyConfiguration` follows the framework entity's columns (also affected, no marker: `DataProtectionKeyImporter`, a feature that inserts key XML in that shape).
 - **Fails without it:** `DataProtectionKeysTests`, `DataProtectionKeyImportTests`, `SharedDataProtectionKeysTests`.
-- **Upgrade check:** the `Microsoft.AspNetCore.DataProtection.EntityFrameworkCore` entity shape is the version-sensitive part. **Re-checked on 11.0 RC 2 (16a):** still needed: `DataProtectionKeysTests`, `DataProtectionKeyImportTests`, `SharedDataProtectionKeysTests` pass with Microsoft.AspNetCore.DataProtection.EntityFrameworkCore 11.0.0-rc.2 (no Web migration was needed: `has-pending-model-changes` reports none).
+- **Upgrade check:** the `Microsoft.AspNetCore.DataProtection.EntityFrameworkCore` entity shape is the version-sensitive part. **Re-checked on 11.0 RC 2 (16a):** still needed: `DataProtectionKeysTests`, `DataProtectionKeyImportTests`, `SharedDataProtectionKeysTests` pass with Microsoft.AspNetCore.DataProtection.EntityFrameworkCore 11.0.0-rc.2 (no Web migration was needed: `has-pending-model-changes` reports none). **Re-checked on EF Core 11.0 GA (21a):** still needed: `DataProtectionKeysTests`, `DataProtectionKeyImportTests`, `SharedDataProtectionKeysTests` pass with Microsoft.AspNetCore.DataProtection.EntityFrameworkCore 11.0.0; `has-pending-model-changes` on the Web context reports "No changes have been made to the model since the last migration." (exit 0).
 
 ### W-029: `HasSentinel(...)` on properties with a database default
 
 - **Library:** EF omits a property equal to its CLR default from the INSERT when a database default exists, so an explicit `false` would lose to the database default `true` with the usual `false` sentinel.
 - **Our code:** `TagConfiguration` sets `HasDefaultValue(true).HasSentinel(true)` on `CountsTowardsRelated`; `PostConfiguration` sets `HasDefaultValue(1).HasSentinel(1)` on `ReadingMinutes` (and `Post.ReadingMinutes` starts at 1), so a stored 0 is written as 0.
 - **Fails without it:** `TagsControllerTests` (the false round trip); `ContentExportTests.Export_WritesEveryFieldOfThePublishedPost_WithRelationsByStableKey` (a stored `ReadingMinutes` of 0).
-- **Upgrade check:** newer EF versions may change sentinel handling. **Re-checked on 11.0 RC 2 (16a):** still needed: `TagsControllerTests` and the `ContentExportTests` case pass on EF Core 11 RC 2.
+- **Upgrade check:** newer EF versions may change sentinel handling. **Re-checked on 11.0 RC 2 (16a):** still needed: `TagsControllerTests` and the `ContentExportTests` case pass on EF Core 11 RC 2. **Re-checked on EF Core 11.0 GA (21a):** still needed: `TagsControllerTests` and `ContentExportTests.Export_WritesEveryFieldOfThePublishedPost_WithRelationsByStableKey` pass on EF Core 11.0.0 (not probed: retiring it changes the model, which needs a migration).
 
 ### W-102: hashtag lists as a nullable `jsonb` column through a value converter
 
 - **Library:** EF 10 maps a list of records to a column as a complex collection (`ComplexCollection(...).ToJson()`), but that column is `NOT NULL` with a `'{}'` default, which the expand-only migration rule and an array value both rule out; and EF never runs a value converter on a NULL column value, so a NULL would read as `null` instead of an empty list.
 - **Our code:** `HashtagsJson` (a value converter to `jsonb`, an empty list stored as NULL, property access mode "property") and the coalescing setters of `Category.Hashtags` and `Tag.Hashtags`.
 - **Fails without it:** `TagsControllerTests.UpdateTag_HashtagsOnlyChange_ShowsInTheAnonymousCachedRead` (a tag that never had hashtags reads back from a NULL column).
-- **Upgrade check:** re-try the complex collection on a newer EF; if it can be nullable, drop the converter. **Re-checked on 11.0 RC 2 (16a):** re-checked on EF Core 11 RC 2, kept: a probe (EF 11 + Npgsql 11 RC 2) maps `ComplexCollection(t => t.Hashtags, b => b.ToJson())` on a nullable `List<Hashtag>?` to a nullable `jsonb` column with no default (`IsNullable=True`), so the original obstacle is gone. Not replaced here: the complex collection's JSON shape would have to equal what `HashtagsJson` stores (existing rows, and old pods writing during a rolling deploy), and the model change brings a migration; that is a design change for its own brief, not an upgrade step.
+- **Upgrade check:** re-try the complex collection on a newer EF; if it can be nullable, drop the converter. **Re-checked on 11.0 RC 2 (16a):** re-checked on EF Core 11 RC 2, kept: a probe (EF 11 + Npgsql 11 RC 2) maps `ComplexCollection(t => t.Hashtags, b => b.ToJson())` on a nullable `List<Hashtag>?` to a nullable `jsonb` column with no default (`IsNullable=True`), so the original obstacle is gone. Not replaced here: the complex collection's JSON shape would have to equal what `HashtagsJson` stores (existing rows, and old pods writing during a rolling deploy), and the model change brings a migration; that is a design change for its own brief, not an upgrade step. **Re-checked on EF Core 11.0 GA (21a):** still needed: `TagsControllerTests.UpdateTag_HashtagsOnlyChange_ShowsInTheAnonymousCachedRead` passes on EF Core 11.0.0; kept for 16a's reason: the complex collection's JSON shape would have to equal what `HashtagsJson` stores, and the model change brings a migration, a design change for its own brief.
 
 ### W-030: Timestamps truncated to microseconds
 
 - **Library:** Postgres timestamps have microsecond resolution; .NET ticks are 100 ns.
 - **Our code:** `ScheduledPublisherHostedService.PublishDuePostsAsync` truncates the stamp (`now.AddTicks(-(now.Ticks % 10))`) so rows the tick writes can be recognised after the round trip.
 - **Fails without it:** `ScheduledPublisherTests` (the recognised-rows case).
-- **Upgrade check:** re-run it after an Npgsql or EF upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: `ScheduledPublisherTests` pass on 11.0 RC 2 (Npgsql 10.0.3, timestamps still microseconds).
+- **Upgrade check:** re-run it after an Npgsql or EF upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: `ScheduledPublisherTests` pass on 11.0 RC 2 (Npgsql 10.0.3, timestamps still microseconds). **Re-checked on EF Core 11.0 GA (21a):** kept, though no test shows it is needed: with the truncation (`now.AddTicks(-(now.Ticks % 10))`) removed, all six `ScheduledPublisherTests` still pass on Npgsql 11.0.0, because the recognised-rows cases run on a whole-second fake clock, whose stamp has no sub-microsecond part; Postgres timestamps are still microseconds, so the code stays.
 
 ### W-031: Page-view insert as raw `ON CONFLICT DO NOTHING`
 
 - **Library:** a unique violation through `SaveChanges` is logged by Postgres as an error, and EF has no `ON CONFLICT DO NOTHING`.
 - **Our code:** `AnalyticsService.InsertPageViewOnceAsync` runs the insert through `ExecuteSqlAsync`; `AnalyticsTables` builds the statement once per model, with table and column names read from the EF model; the id is supplied by hand.
 - **Fails without it:** `AnalyticsControllerTests`.
-- **Upgrade check:** replace it if EF gains the clause. **Re-checked on 11.0 RC 2 (16a):** still needed: EF Core 11 has no `ON CONFLICT` (no upsert) API; `AnalyticsControllerTests` pass.
+- **Upgrade check:** replace it if EF gains the clause. **Re-checked on 11.0 RC 2 (16a):** still needed: EF Core 11 has no `ON CONFLICT` (no upsert) API; `AnalyticsControllerTests` pass. **Re-checked on EF Core 11.0 GA (21a):** still needed: EF Core 11.0.0 has no upsert (`ON CONFLICT`) API ("What's new in EF Core 11" names none); `AnalyticsControllerTests` pass.
 
 ### W-093: View count as a raw `ON CONFLICT DO UPDATE` upsert
 
 - **Library:** EF has no `INSERT ... ON CONFLICT DO UPDATE`, and a read-then-write counter loses updates under concurrency.
 - **Our code:** `AnalyticsService.IncrementViewCountAsync` runs one `ExecuteSqlAsync` statement; `AnalyticsTables` builds it once per model, with table and column names read from the EF model.
 - **Fails without it:** `PostViewCountsTests`.
-- **Upgrade check:** replace it if EF gains the clause. **Re-checked on 11.0 RC 2 (16a):** still needed: EF Core 11 has no upsert API; `PostViewCountsTests` pass.
+- **Upgrade check:** replace it if EF gains the clause. **Re-checked on 11.0 RC 2 (16a):** still needed: EF Core 11 has no upsert API; `PostViewCountsTests` pass. **Re-checked on EF Core 11.0 GA (21a):** still needed: EF Core 11.0.0 has no upsert (`ON CONFLICT`) API ("What's new in EF Core 11" names none); `PostViewCountsTests` pass.
 
 ### W-032: The token store upsert with hard-coded column names
 
 - **Library:** EF has no upsert.
 - **Our code:** `PostgresTokenStore.UpsertAsync` is one `INSERT ... ON CONFLICT` statement naming EF's default (property-name) columns.
 - **Fails without it:** `SharedSessionStoreTests`, `SharedSessionRefreshTests`.
-- **Upgrade check:** a column or naming-convention change breaks it. **Re-checked on 11.0 RC 2 (16a):** still needed: `SharedSessionStoreTests`, `SharedSessionRefreshTests` pass on 11.0 RC 2 (column names unchanged; the Web model has no pending changes).
+- **Upgrade check:** a column or naming-convention change breaks it. **Re-checked on 11.0 RC 2 (16a):** still needed: `SharedSessionStoreTests`, `SharedSessionRefreshTests` pass on 11.0 RC 2 (column names unchanged; the Web model has no pending changes). **Re-checked on EF Core 11.0 GA (21a):** still needed: `SharedSessionStoreTests`, `SharedSessionRefreshTests` pass on EF Core 11.0.0 (column names unchanged; `has-pending-model-changes` on the Web context reports "No changes have been made to the model since the last migration.").
 
 ### W-033: Hand-written partial indexes with enum integers in the filters
 
 - **Library:** configuration-class partial indexes would churn on later `migrations add`, and the filters encode the stored integer values of `PostStatus` and `PostKind`.
 - **Our code:** the `PublishedAtPartialIndexes` migration creates both indexes by hand; `PostConfiguration` says why it declares none.
 - **Fails without it:** `PostPartialIndexTests`, `PublicPageQueryBaselineTests`.
-- **Upgrade check:** check that the enum integers still match the filters. **Re-checked on 11.0 RC 2 (16a):** still needed: `PostPartialIndexTests`, `PublicPageQueryBaselineTests` pass on EF Core 11 RC 2 (the enum integers are unchanged).
+- **Upgrade check:** check that the enum integers still match the filters. **Re-checked on 11.0 RC 2 (16a):** still needed: `PostPartialIndexTests`, `PublicPageQueryBaselineTests` pass on EF Core 11 RC 2 (the enum integers are unchanged). **Re-checked on EF Core 11.0 GA (21a):** still needed: `PostPartialIndexTests`, `PublicPageQueryBaselineTests` pass on EF Core 11.0.0; the filters' integers still match the enums (`PostStatus.Scheduled` = 1, `PostStatus.Published` = 2, `PostKind.Post` = 0).
 
 ### W-035: Framework meter names subscribed by string
 
 - **Library:** OpenTelemetry subscribes to meters by name; .NET 10 added the Blazor and SignalR meters.
 - **Our code:** `CroftTelemetry` has hard-coded `CommonMeters` and `WebMeters` lists; `SubscribedFrameworkMeters` exposes them to tests.
 - **Fails without it:** `BlazorTelemetryTests` (states the exact expected list), `ApiTelemetryTests`, `WebTelemetryTests`, `TraceCompositionTests`.
-- **Upgrade check:** new meters must be added by hand. **Re-checked on 11.0 RC 2 (16a):** still needed: `BlazorTelemetryTests` (the exact meter list), `ApiTelemetryTests`, `WebTelemetryTests`, `TraceCompositionTests` pass on 11.0 RC 2; no new framework meter added by hand.
+- **Upgrade check:** new meters must be added by hand. **Re-checked on 11.0 RC 2 (16a):** still needed: `BlazorTelemetryTests` (the exact meter list), `ApiTelemetryTests`, `WebTelemetryTests`, `TraceCompositionTests` pass on 11.0 RC 2; no new framework meter added by hand. **Re-checked on EF Core 11.0 GA (21a):** still needed: `BlazorTelemetryTests` (the exact meter list), `ApiTelemetryTests`, `WebTelemetryTests`, `TraceCompositionTests` pass with Npgsql.OpenTelemetry 11.0.0 (the `"Npgsql"` meter and source are subscribed as before).
 
 ### W-036: The icon catalogue built by reflection over `Icons.Material.Filled`
 
@@ -420,7 +429,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** EF cannot compose a `Where` over a projected DTO's computed `PostCount`. Verified on 2026-10-16 with a probe against the shipped packages: `Select(new CategoryDto(...)).Where(d => d.PostCount > 0)` throws "The LINQ expression ... could not be translated".
 - **Our code:** `CategoryService.LoadTopAsync` filters and orders on the count expression, then projects.
 - **Fails without it:** the category list tests (`CategoriesControllerTests`).
-- **Upgrade check:** a newer EF may translate the DTO-level form; try the probe again. **Re-checked on 11.0 RC 2 (16a):** still needed: with the DTO-level form (`Select(new CategoryDto(...)).Where(d => d.PostCount > 0).OrderByDescending(d => d.PostCount)`), `CategoriesControllerTests.ListCategories_WithTop_ReturnsInUseCategoriesByPublishedPostCount` fails on EF Core 11 RC 2 (500: the query still does not translate).
+- **Upgrade check:** a newer EF may translate the DTO-level form; try the probe again. **Re-checked on 11.0 RC 2 (16a):** still needed: with the DTO-level form (`Select(new CategoryDto(...)).Where(d => d.PostCount > 0).OrderByDescending(d => d.PostCount)`), `CategoriesControllerTests.ListCategories_WithTop_ReturnsInUseCategoriesByPublishedPostCount` fails on EF Core 11 RC 2 (500: the query still does not translate). **Re-checked on EF Core 11.0 GA (21a):** still needed: with the DTO-level form (`Select(new CategoryDto(...)).Where(d => d.PostCount > 0).OrderByDescending(d => d.PostCount).ThenBy(d => d.Name).Take(take)`), `CategoriesControllerTests.ListCategories_WithTop_ReturnsInUseCategoriesByPublishedPostCount` fails on EF Core 11.0.0 (500: the query still does not translate); the other 21 tests of the class pass.
 
 ### W-051: The second Markdig renderer for heading text
 
@@ -469,7 +478,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** `AddStandardResilienceHandler` (Microsoft.Extensions.Http.Resilience over Polly) validates `Retry.MaxRetryAttempts` to be 1 or more; setting 0 fails the first `CreateClient` with an `OptionsValidationException` ("must be between 1 and 2147483647").
 - **Our code:** `SocialHttp.AddSocialClients` (the `SocialMastodon`, `SocialBluesky` and `SocialAvatars` clients, brief 12a) sets `MaxRetryAttempts = 1` and a `ShouldHandle` that is always false, so the strategy is in the pipeline and never retries: the fetch schedule is the retry.
 - **Fails without it:** `SocialClientsTests.AFailingAnswer_IsNotRetried_TheScheduleRetries` and `ANetworkError_IsNotRetried` (the standard strategy would retry a 503 and a connection error three times).
-- **Upgrade check:** if the strategy accepts 0 (or the handler gets a switch to turn retries off), use it and delete the always-false predicate. **Re-checked on 11.0 RC 2 (16a):** Microsoft.Extensions.Http.Resilience 10.11 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** if the strategy accepts 0 (or the handler gets a switch to turn retries off), use it and delete the always-false predicate. **Re-checked on 11.0 RC 2 (16a):** Microsoft.Extensions.Http.Resilience 10.11 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on EF Core 11.0 GA (21a):** still needed: with `MaxRetryAttempts = 0` and the always-false `ShouldHandle` dropped, Microsoft.Extensions.Http.Resilience 11.0.1 still fails the first `CreateClient` ("OptionsValidationException : MaxRetryAttempts: The field SocialMastodon-standard.Retry.MaxRetryAttempts must be between 1 and 2147483647."), and all 29 `SocialClientsTests` fail, `AFailingAnswer_IsNotRetried_TheScheduleRetries` and `ANetworkError_IsNotRetried` among them.
 
 ### W-101: HEAD requests are answered as the GET they stand for
 
@@ -499,7 +508,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** Npgsql's default pool of 100 per process broke Postgres at about 55 req/s with `53300 too many clients` (`k8s/README.md`, "Database connections").
 - **Our code:** `BlogDbConnectionString` caps `Maximum Pool Size` at 20 and exposes `Max Auto Prepare` (default off), both as validated settings.
 - **Fails without it:** `ConnectionPoolSettingsTests` (`MaxPoolSize=3`) and `ReadReplicaRoutingTests` pin the settings, not the load behaviour.
-- **Upgrade check:** re-measure under load after an Npgsql upgrade. **Re-checked on 11.0 RC 2 (16a):** Npgsql 10.0.3 (the pool lives in the ADO driver) is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2; not re-measured under load.
+- **Upgrade check:** re-measure under load after an Npgsql upgrade. **Re-checked on 11.0 RC 2 (16a):** Npgsql 10.0.3 (the pool lives in the ADO driver) is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2; not re-measured under load. **Re-checked on EF Core 11.0 GA (21a):** still needed: `ConnectionPoolSettingsTests` and `ReadReplicaRoutingTests` pass on Npgsql 11.0.0; per the Npgsql 11 release notes (#6533), a pool's `db.client.connection.pool.name` is its Application Name when the data source has no explicit name, so the read pool reports `croft-api-read` (not observed); not re-measured under load.
 
 ### W-055: `ndots: 2`
 
@@ -545,14 +554,14 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** `Migration.Up` is protected, and `IMigrationsModelDiffer` cannot attribute a change to one migration.
 - **Our code:** `MigrationContractGuard` instantiates each migration and invokes `Up` by reflection against a `MigrationBuilder("Npgsql")`; only the reflection call is marked, the guard itself is the mandated expand/contract check.
 - **Fails without it:** `MigrationContractGuardTests`.
-- **Upgrade check:** fragile across EF Core majors if the `Migration` API changes. **Re-checked on 11.0 RC 2 (16a):** still needed: `MigrationContractGuardTests` pass on EF Core 11 RC 2 (also over the new `DotNet11Snapshot` migration).
+- **Upgrade check:** fragile across EF Core majors if the `Migration` API changes. **Re-checked on 11.0 RC 2 (16a):** still needed: `MigrationContractGuardTests` pass on EF Core 11 RC 2 (also over the new `DotNet11Snapshot` migration). **Re-checked on EF Core 11.0 GA (21a):** still needed: `MigrationContractGuardTests` pass on EF Core 11.0.0.
 
 ### W-060: Test interceptors keyed on EF and Npgsql command shapes
 
 - **Library:** EF `DbCommandInterceptor` event timing and the statements EF and Npgsql issue (`LOCK TABLE`, the history `INSERT` and read, a statement starting with `UPDATE`).
 - **Our code:** `MidChainRendezvousInterceptor` (Web), `HeldCommandInterceptor` and `HeldResultInterceptor` (API) match on command text.
 - **Fails without it:** `ConcurrentMigrationTests`, `ConcurrentWebMigrationTests`, `SharedSessionRefreshTests`, `ScheduledPublisherTests`.
-- **Upgrade check:** test determinism depends on EF issuing those commands; re-run after an EF upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: `ConcurrentMigrationTests`, `ConcurrentWebMigrationTests`, `SharedSessionRefreshTests`, `ScheduledPublisherTests` pass on EF Core 11 RC 2.
+- **Upgrade check:** test determinism depends on EF issuing those commands; re-run after an EF upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: `ConcurrentMigrationTests`, `ConcurrentWebMigrationTests`, `SharedSessionRefreshTests`, `ScheduledPublisherTests` pass on EF Core 11 RC 2. **Re-checked on EF Core 11.0 GA (21a):** still needed: `ConcurrentMigrationTests`, `ConcurrentWebMigrationTests`, `SharedSessionRefreshTests`, `ScheduledPublisherTests` pass on EF Core 11.0.0 and Npgsql 11.0.0; in the W-021 probe `MidChainRendezvousInterceptor` held the Web runs and `ConcurrentWebMigrationTests` failed as expected (42P07), so its command-text match still fires.
 
 ### W-061: The HA tests' own cookie jar
 
@@ -678,7 +687,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** the server-side span ends just after the client sees the response, and framework metrics land on a collection timer.
 - **Our code:** `TelemetryCapture.WaitForSpanAsync` and `WaitForMetricAsync` wait for the matching exported item.
 - **Fails without it:** `ApiTelemetryTests`, `WebTelemetryTests`.
-- **Upgrade check:** re-run after an OpenTelemetry upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: `ApiTelemetryTests`, `WebTelemetryTests` pass on 11.0 RC 2 (OpenTelemetry 1.20.1 unchanged).
+- **Upgrade check:** re-run after an OpenTelemetry upgrade. **Re-checked on 11.0 RC 2 (16a):** still needed: `ApiTelemetryTests`, `WebTelemetryTests` pass on 11.0 RC 2 (OpenTelemetry 1.20.1 unchanged). **Re-checked on EF Core 11.0 GA (21a):** still needed: `ApiTelemetryTests`, `WebTelemetryTests` pass with Npgsql.OpenTelemetry 11.0.0.
 
 ### W-103: Image-building tests pass BUILDPLATFORM and TARGETARCH to Testcontainers
 
