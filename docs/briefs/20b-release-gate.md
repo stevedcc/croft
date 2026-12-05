@@ -6,7 +6,8 @@ merged in, and line numbers are those of that tree. Round 3 (this text): control
 implementer never touches GitHub; pushes, dispatches, re-runs and branch clean-up are the
 controller's, at hand-off points H1-H8 (d71a384). Round 4 (this text) folds in MiMo r2: strict
 read-back only for the run's own tag (I1), re-running pre-change runs (I2), the dispositions table
-(I3), the workaround-register reasoning (I4) and the minors M1-M5; GLM r2 is still to come.*
+(I3), the workaround-register reasoning (I4) and the minors M1-M5; GLM r2 is still to come. Round 5: owner decision (2026-12-05) on the
+workaround register recorded; owner action 5 removed.*
 
 Read AGENTS.md first and follow it. One commit per item. Every item is a workflow or its docs,
 which can't be unit tested. Per rule 1, the evidence is real GitHub runs: run URLs, `gh run view`
@@ -149,8 +150,9 @@ merge `origin/main` again, merge, never rebase.
 - **No repository test reads `release.yml`.**
   `grep -rn 'release\.yml\|\.github' tests/ --include=*.cs` finds only a comment in
   `tests/Croft.Api.Tests/ReadyToRunPublishTests.cs:85`, and that test reads the Dockerfiles.
-- **Workaround register: none of this brief's code is a workaround** (MiMo r2 I4 asked; this is the
-  reasoning, and the orchestrator puts the question to the owner in its report):
+- **Workaround register: no entries. This is the owner's decision (2026-12-05):** "they're not
+  workarounds, they're safety checks". MiMo r2 I4 raised the question. The reasoning behind the
+  decision:
   - AGENTS.md registers code that exists "only because a framework, library, browser or platform
     behaves a certain way", so that an upgrade can remove it. Nothing here would be removed if
     GitHub or buildx changed.
@@ -162,8 +164,7 @@ merge `origin/main` again, merge, never rebase.
   - **`head -c -1`** parses the documented dry-run output (`fmt.Printf("%s\n", dt)`); a comment on
     that line says so.
   - The scan roots (`WorkaroundRegisterTests` scans only `src`, `tests`, `k8s` and `dev`) are not the
-    reason for the ruling. If the owner rules otherwise, adding `.github` to `ScannedRoots` plus one
-    register entry is a small follow-up; it is not done here.
+    reason. Don't add `.github` to `ScannedRoots` or any `docs/workarounds.md` entry.
   - Comments in `release.yml` document the checks (item 3).
 
 ## Item 1: images are tagged only after every smoke leg passed, and only as the tested digest
@@ -575,7 +576,7 @@ F5):
     `0.7.16`, `0.7` and `latest` before its smoke legs, all over again.
   - Flux is unaffected, because its ImagePolicy picks the highest semver tag. But `latest` and `0.7`
     would land on an untested digest.
-  - **Mitigation:** this rule in the README, plus owner action 6. No check can be added to an old
+  - **Mitigation:** this rule in the README, plus owner action 5. No check can be added to an old
     workflow file, so it is guidance.
 - **The `released` branch:**
   - what moves it, and that production's k8s base follows it **from the moment the flux repo points
@@ -623,13 +624,10 @@ In the report, list:
    - a moving non-`v` tag `released` with Flux `ref.tag`, if tags are not refused (bot tags at
      workflow-changing commits have worked);
    - moving tag creation to the end of a green release run, which redesigns `auto-release.yml`.
-5. **Workaround register (MiMo r2 I4):** confirm the ruling that the smoke markers and the digest
-   checks are not workarounds. If they are, a follow-up adds `.github` to `ScannedRoots` and registers
-   them.
-6. **After the merge, never re-run (in any form) or dispatch a `release.yml` run from before the
+5. **After the merge, never re-run (in any form) or dispatch a `release.yml` run from before the
    merge,** red v0.7.14-v0.7.16 included: the old workflow tags before smoke. Their runs stay
    re-runnable for 30 days after they ran.
-7. **`~/sites/crawford.dev`:**
+6. **`~/sites/crawford.dev`:**
    - its README ("A Croft release deploys itself") and `kustomization.yaml`'s comment on `croft`
      describe the base ref;
    - `fetch-croft-base.sh` takes a tag. For a local diff, the `released` base is
@@ -676,9 +674,10 @@ GLM r1:
 
 MiMo r2:
 - **I1:** strict check for the own tag only; shared tags reported (1d, `base` guard).
-- **I2:** the never-re-run rule and owner action 6.
+- **I2:** the never-re-run rule and owner action 5.
 - **I3:** this section.
-- **I4:** the reasoning in the facts section, and an owner question.
+- **I4:** settled by the owner's decision of 2026-12-05 (no register entries: these are safety
+  checks), recorded in the facts section.
 - **M1:** item 3 wording.
 - **M2:** the hand-off one-liners (log lines, `--attempt`, a refused lone re-run, a leftover
   `ci-test-released`).
