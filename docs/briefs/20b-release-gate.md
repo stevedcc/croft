@@ -27,10 +27,16 @@ round on d6078a8, and no commit carries it.
   - `T` is fixed when `release.yml` is disabled, and the seed refuses a newer tag or one without
     images;
   - the minors.
-- This commit, "round 10 (GLM r9 + MiMo r9)":
+- af6f3b5 "round 10 (GLM r9 + MiMo r9)":
   - item 5: the cut-over helpers become a tested file in the repo, which the owner sources;
   - `T` is the newest stable tag with both images, so there is no deadlock and no override flag;
   - `quiet` selects runs by workflow file, after checking that both workflows exist;
+  - the minors.
+- This commit, "round 11 (GLM r10 + MiMo r10)":
+  - the controller's process decision: item 5 specifies a behaviour contract per helper, plus the
+    required test cases and the stub's fidelity, instead of bash in prose. The implementer writes
+    the code, and the code review audits the real bash;
+  - the owner procedure's sub-shell handling is fixed (MiMo r10 I3);
   - the minors.
 
 **Main since 52f90e0** (verified at cb26bbf, 2026-12-05): about 25 commits over about 80 files:
@@ -103,7 +109,7 @@ the dispatched commit):
 - `gh run view <id> --repo stevedcc/croft --json jobs,attempt --jq '.jobs[] | [.databaseId, .name, .conclusion, .startedAt, .completedAt] | @tsv'`;
 - `git ls-remote https://github.com/stevedcc/croft refs/heads/released refs/heads/ci-test-released`, before
   and after the run. `released` must stay absent from H1 to H8: the owner's cut-over (owner steps
-  0-8) starts only after H8's report. If `released` appears during the hand-offs, stop and report;
+  0-8; steps 0-6 run back to back) starts only after H8's report. If `released` appears during the hand-offs, stop and report;
   nothing in the workflow may create it on the test path;
 - `gh run download <id> -n digest-api -n digest-web`, which gives the `.tsv` digests;
 - for `croft-api` and `croft-web`:
@@ -204,7 +210,8 @@ is on `origin/main`.
     arm64 smoke legs), had no GitHub Release, and production ran it anyway. 0.7.15 showed in the
     footer, and tag `0.7.16` exists on GHCR.
   - v0.7.17, v0.7.18 and v0.8.0 (2026-12-05) released green after #137. More may follow before
-    the merge: the cut-over (owner actions) computes the newest tag, it never names one.
+    the merge: the cut-over picks `T` by its images at the time (owner step 2.3); it never names
+    a version.
 - **Why.** `release.yml`'s `image` job builds with `push: true` and
   `tags: ${{ steps.meta.outputs.tags }}` (step `Build and push`, :130-146). So `X.Y.Z`, `X.Y` and
   `latest` exist on GHCR before `smoke` (:226) starts.
@@ -863,247 +870,222 @@ the new copy, whichever commit it judges.
 
 ## Item 5: the cut-over helpers are a tested file, which the owner sources
 
-**What is wrong.** The owner procedure runs a bash helper block with the owner's token. It creates
-the branch production follows and steers the freeze. So far it lives only in this brief and has
-never run. One failure-opens-on-error bug in it (GLM r8 I1) survived seven rounds of reading
-(GLM r9 I2).
+**What is wrong.** The owner procedure needs helper functions that run with the owner's token. They
+create the branch production follows, and they steer the freeze. Bash written into this brief has
+twice hidden a "succeeds without checking" bug from careful reading (GLM r8 I1, GLM r9 I2).
+- **The controller's ruling (round 11):** the brief gives a **behaviour contract** for each helper,
+  the **required test cases**, and the **stub's fidelity rules**.
+- **You write the code.** The code review audits the real bash against this contract. No code in
+  this item is normative. The one snippet is marked as an illustration.
 
-**What to do.**
-1. **`.github/scripts/cutover-helpers.sh`:** a library to be **sourced**, not executed. It sets no
-   shell options; the owner's sub-shell sets `set -euo pipefail` and `shopt -s inherit_errexit`.
-   - **Nothing in it relies on `set -e`:** bash ignores errexit in a function called from `if`,
-     `while`, `&&`, `||` or `!`. Every step checks itself, and every return value is validated.
-   - **Return codes:** 0 yes/done, 1 no/refused, 2 error. The one exception is `has_images`'s 3,
-     defined below.
-   - **Messages** go to stderr on the arm that actually fires (MiMo r9 M4).
-   - **The code below is the specification.** Keep its semantics, and fix shellcheck findings
-     without changing them.
+### 5a. The file and its general rules
 
-```bash
-# Sourced by the owner for the brief-20b cut-over. Every helper checks each step itself.
-(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )) \
-  || { echo "cutover-helpers: needs bash >= 4.4" >&2; return 2; }
-REPO=stevedcc/croft
-SEMVER='^v[0-9]+\.[0-9]+\.[0-9]+$'
-HEX40='^[0-9a-f]{40}$'
-STATE="$(git rev-parse --absolute-git-dir)/croft-cutover" || return 2
-err() { echo "cutover: $*" >&2; }
+`.github/scripts/cutover-helpers.sh` is a library the owner **sources** in a sub-shell with
+`set -euo pipefail` and `shopt -s inherit_errexit`.
 
-# Stable tags on origin, newest first (sort -V: v0.10.0 before v0.9.0).
-stable_tags() { local refs
-  refs=$(git ls-remote --tags --refs origin) || { err "git ls-remote origin failed"; return 2; }
-  sed 's#.*refs/tags/##' <<<"$refs" | { grep -E "$SEMVER" || true; } | sort -rV; }
-latest_tag() { local all t
-  all=$(stable_tags) || return 2
-  t=$(head -n 1 <<<"$all")
-  [[ "$t" =~ $SEMVER ]] || { err "no stable vX.Y.Z tag on origin"; return 1; }
-  echo "$t"; }
-tag_commit() { local all c
-  [[ "$1" =~ $SEMVER ]] || { err "not a stable tag: '$1'"; return 2; }
-  all=$(git ls-remote --tags origin) || { err "git ls-remote origin failed"; return 2; }
-  c=$(awk -v r="refs/tags/$1^{}" '$2==r{print $1}' <<<"$all")
-  [[ -n "$c" ]] || c=$(awk -v r="refs/tags/$1" '$2==r{print $1}' <<<"$all")
-  [[ "$c" =~ $HEX40 ]] || { err "tag $1 not on origin"; return 1; }
-  echo "$c"; }
-# Prints released's commit, or nothing if the branch is absent.
-released_at() { local l c
-  l=$(git ls-remote origin refs/heads/released) || { err "git ls-remote origin failed"; return 2; }
-  c=$(cut -f1 <<<"$l")
-  [[ -z "$c" || "$c" =~ $HEX40 ]] || { err "unexpected ls-remote output: '$l'"; return 2; }
-  echo "$c"; }
-note() { [[ "$1" =~ ^(T|L)$ && "$2" =~ $SEMVER ]] || { err "note $1 '$2' refused"; return 2; }
-  mkdir -p "$STATE" || return 2
-  printf '%s\n' "$2" > "$STATE/$1.tmp" || return 2
-  mv "$STATE/$1.tmp" "$STATE/$1" || return 2; }
-noted() { local v
-  [[ -s "$STATE/$1" ]] || { err "nothing noted as $1: do step 2.3 first, in this clone"; return 2; }
-  v=$(cat "$STATE/$1") || return 2
-  [[ "$v" =~ $SEMVER ]] || { err "noted $1 is not a tag: '$v'"; return 2; }
-  echo "$v"; }
-# 0: both croft-api and croft-web carry the tag's version on GHCR. 1: neither. 3: only one
-# (a half-failed run). 2: the API failed (token scope, outage, rate limit), not "absent".
-has_images() { local v x n found=0
-  [[ "$1" =~ $SEMVER ]] || { err "not a stable tag: '$1'"; return 2; }
-  v=${1#v}
-  for x in api web; do
-    n=$(gh api --paginate "/users/stevedcc/packages/container/croft-$x/versions" \
-          --jq ".[] | select(.metadata.container.tags | index(\"$v\")) | .name") \
-      || { err "GHCR listing for croft-$x failed"; return 2; }
-    [[ -n "$n" ]] && found=$((found + 1))
-  done
-  case $found in 2) return 0;; 0) return 1;; *) err "$1: only one of the two images exists"; return 3;; esac; }
-# The newest stable tag whose two images exist. Tags newer than it have no images and are printed
-# to stderr as unreleased. Stops on a half-imaged tag or an API error. Looks at the 10 newest.
-newest_with_images() { local all t rc n=0
-  all=$(stable_tags) || return 2
-  while IFS= read -r t; do
-    [[ -n "$t" ]] || continue
-    n=$((n + 1)); (( n <= 10 )) || break
-    rc=0; has_images "$t" || rc=$?
-    case $rc in
-      0) echo "$t"; return 0;;
-      1) err "$t has no images: unreleased";;
-      *) return 2;;
-    esac
-  done <<<"$all"
-  err "no tag with both images among the 10 newest"; return 1; }
-# Step 2.3: T = newest tag with both images; L = newest tag of all (may be newer than T).
-fix_T() { local T L
-  T=$(newest_with_images) || return $?
-  L=$(latest_tag) || return $?
-  note T "$T" || return 2; note L "$L" || return 2
-  echo "T=$T (base and images); L=$L"; }
-# Creates released at T's commit, or fast-forwards it there; reads it back. Refuses, with no
-# write, when a tag newer than T has gained images since step 2.3, or on behind/diverged.
-sync_released() { local T now C cur st
-  T=$(noted T) || return 2
-  now=$(newest_with_images) || return 2
-  [[ "$now" == "$T" ]] || { err "$now has images now, T was $T: stop"; return 1; }
-  C=$(tag_commit "$T") || return 2
-  cur=$(released_at) || return 2
-  if [[ -z "$cur" ]]; then
-    gh api -X POST "repos/$REPO/git/refs" -f ref=refs/heads/released -f sha="$C" > /dev/null \
-      || { err "creating released failed"; return 2; }
-  elif [[ "$cur" != "$C" ]]; then
-    st=$(gh api "repos/$REPO/compare/$cur...$C" --jq .status) || { err "compare failed"; return 2; }
-    [[ "$st" == ahead ]] || { err "released is $st of $T: stop"; return 1; }
-    gh api -X PATCH "repos/$REPO/git/refs/heads/released" -f sha="$C" -F force=false > /dev/null \
-      || { err "fast-forwarding released failed"; return 2; }
-  fi
-  cur=$(released_at) || return 2
-  [[ "$cur" == "$C" ]] || { err "released reads $cur, not $C"; return 2; }
-  echo "released at $C = $T"; }
-# Prints any stable tag newer than L (noted at 2.3); prints nothing otherwise. Moves nothing.
-new_tag() { local L now
-  L=$(noted L) || return 2; now=$(latest_tag) || return 2
-  [[ "$now" == "$L" ]] || echo "$now"; }
-# 0 only if <commit-ish> is gated by main's own release-gate.sh. `--tags --force` also refreshes
-# local tags, which tag_next_patch relies on after auto-release wins a tag (MiMo r9 M8).
-gated() { local f="$STATE/release-gate.sh"
-  mkdir -p "$STATE" || return 2
-  git fetch -q origin main --tags --force || { err "fetch failed"; return 2; }
-  rm -f "$f" "$f.tmp" || return 2
-  git show origin/main:.github/scripts/release-gate.sh > "$f.tmp" \
-    || { rm -f "$f.tmp"; err "origin/main has no release-gate.sh"; return 2; }
-  [[ -s "$f.tmp" ]] || { rm -f "$f.tmp"; err "release-gate.sh is empty"; return 2; }
-  grep -qF '# croft-release-gate: 1' "$f.tmp" \
-    || { rm -f "$f.tmp"; err "release-gate.sh lacks the marker literal"; return 2; }
-  mv "$f.tmp" "$f" || return 2
-  bash "$f" "$1"; }
-# The workflow exists (by file, whatever its state or display name).
-workflow_exists() { local p
-  p=$(gh api "repos/$REPO/actions/workflows/$1" --jq .path) || { err "workflow $1 not found"; return 2; }
-  [[ "$p" == ".github/workflows/$1" ]] || { err "workflow $1 resolves to '$p'"; return 2; }; }
-workflow_states() { local wf
-  for wf in release.yml auto-release.yml; do
-    gh api "repos/$REPO/actions/workflows/$wf" --jq '"\(.path) \(.state)"' || return 2
-  done; }
-# 0: no unfinished run of either workflow. 1: some (listed). 2: a check failed. Selected by workflow
-# FILE, after checking that both exist, so a renamed workflow can't make it pass vacuously
-# (MiMo r9 I1). auto-release first: once it is disabled and has no unfinished run, every release
-# run it dispatched was listed before it finished (or within 60 s), so the release.yml listing that
-# follows sees it, and wait_quiet's second pass covers the listing lag.
-quiet() { local wf out all=""
-  for wf in auto-release.yml release.yml; do
-    workflow_exists "$wf" || return 2
-    out=$(gh run list -R "$REPO" --workflow "$wf" --limit 100 --json status,databaseId \
-            --jq '.[] | select(.status != "completed") | .databaseId') \
-      || { err "gh run list --workflow $wf failed"; return 2; }
-    [[ -z "$out" ]] || all+="$wf: $out"$'\n'
-  done
-  [[ -z "$all" ]] || { printf 'unfinished:\n%s' "$all" >&2; return 1; }; }
-# 0 after quiet held twice, 2 minutes apart; 2 if a check failed.
-wait_quiet() { local rc
-  while :; do
-    rc=0; quiet || rc=$?
-    if (( rc == 0 )); then sleep 120; rc=0; quiet || rc=$?; (( rc == 0 )) && return 0; fi
-    (( rc == 1 )) || return 2
-    sleep 30
-  done; }
-# Read-only checks before step 1 (GLM r9 M10, MiMo r9 M5).
-preflight() { local u T
-  [[ "$(printf 'v0.9.0\nv0.10.0\n' | sort -V | tail -n 1)" == v0.10.0 ]] || { err "sort -V missing"; return 2; }
-  u=$(git remote get-url origin) || return 2
-  [[ "$u" =~ github\.com[:/]stevedcc/croft(\.git)?$ ]] || { err "origin is $u, not stevedcc/croft"; return 2; }
-  gh auth status > /dev/null 2>&1 || { err "gh is not logged in"; return 2; }
-  workflow_states || return 2
-  quiet || return $?
-  T=$(newest_with_images) || return $?
-  echo "preflight ok; T would be $T"; }
-# Step 7: tag main's head as the next patch if it has commits after the newest tag and is gated.
-tag_next_patch() { local H N C log v ans
-  git fetch -q origin main --tags --force || { err "fetch failed"; return 2; }
-  H=$(git rev-parse --verify 'origin/main^{commit}') || return 2
-  N=$(latest_tag) || return 2
-  C=$(tag_commit "$N") || return 2
-  log=$(git log --oneline "$C..$H") || return 2
-  [[ -n "$log" ]] || { echo "nothing after $N: no tag needed"; return 0; }
-  printf '%s\n' "$log"
-  gated "$H" || { err "origin/main $H is not gated: stop"; return 1; }
-  v=$(awk -F. '{ printf "v%d.%d.%d", substr($1, 2), $2, $3 + 1 }' <<<"$N")
-  [[ "$v" =~ $SEMVER ]] || return 2
-  read -r -p "create and push $v on $H? [y/N] " ans || return 2
-  [[ "$ans" == y ]] || { echo "not tagged"; return 1; }
-  git tag -a "$v" -m "Croft ${v#v}" "$H" \
-    || { err "$v exists (auto-release won?): run tag_next_patch again"; return 1; }
-  git push origin "refs/tags/$v" \
-    || { git tag -d "$v" > /dev/null; err "push of $v refused (auto-release won?): run tag_next_patch again"; return 1; }
-  echo "tagged $v on $H"; }
-cutover_done() { rm -rf "$STATE"; }
-```
+- **G1. Sourced, never executed.**
+  - Executed directly, it prints a message and exits 2. Test `${BASH_SOURCE[0]}` against `$0`
+    (MiMo r10 M9).
+  - Sourced under bash older than 4.4, it returns 2 with a message.
+  - It sets no shell options.
+  - It defines `STATE` as `<absolute git dir of the current clone>/croft-cutover`, and `REPO`
+    as `stevedcc/croft`.
+- **G2. The rule:** **no helper returns 0 unless it performed its check and the check passed.**
+  Any error is non-zero:
+  - a failed command;
+  - unexpected or unparsable output;
+  - a missing or invalid argument. Missing arguments are caught with `${1:-}` and a message, not by
+    `set -u` (MiMo r10 M6).
 
-2. **`.github/scripts/cutover-helpers-test.sh`:** an offline test.
-   - **It never contacts GitHub, and never touches your worktree, index or branches.** It works in
-     a `mktemp -d` directory with an EXIT trap:
-     - a bare repository serves as `origin`, holding an annotated and a lightweight stable tag, a
-       pre-release tag, and branches as each case needs;
-     - a clone of it is the working repository, so `git rev-parse --absolute-git-dir` points
-       there;
-     - stubs for `gh`, `sleep` and `read`'s input go first on `PATH` or are given on stdin.
-   - **The `gh` stub** serves canned responses per case from files: package-version pages,
-     run lists and workflow objects. It applies a `--jq` argument with the real `jq` to each page,
-     as gh does, logs every call with its arguments, and fails when a case says so. This is
-     GLM r9 Q4's minimum.
-   - **Every helper's failure branches return non-zero**, and the success branches return 0. Each
-     is called both bare in a `set -euo pipefail` sub-shell and inside `if`. At minimum:
-     - `latest_tag`: no tags; only pre-release tags; `v0.10.0` beats `v0.9.0`;
-     - `tag_commit`: annotated (peeled), lightweight, absent;
-     - `released_at`: absent (empty, exit 0), present, malformed (2);
-     - `note`/`noted`: a bad value is refused; a missing file is refused loudly;
-     - `has_images`: both present (0); one (3); none (1); a failing listing (2); the tag at index 0
-       of `tags`;
-     - `newest_with_images`: picks the newest with both; reports newer image-less tags; stops on 3
-       and on 2;
-     - `sync_released`: create, identical, fast-forward; refused for `behind`, for `diverged`, and
-       when a newer tag has gained images. The stub log must show **no** POST or PATCH in any
-       refusing case;
-     - `gated`: fetch fails; `git show` fails; empty script; script without the marker literal (all
-       non-zero); the script's own exit codes 0, 1 and 2 passed through;
-     - `workflow_exists` / `quiet`: an unknown workflow (2); a listing failure (2); unfinished runs
-       (1); none (0);
-     - `wait_quiet`: quiet/quiet; busy/busy/quiet/quiet; quiet/busy/quiet/quiet (all 0); a failed
-       check at either position (2);
-     - `new_tag`: none, and a newer tag;
-     - `tag_next_patch`: nothing to tag; not gated (1, no tag created); answered "n" (1, no tag);
-       the push refused (1, local tag removed).
-   - **Cross-file assertions:**
-     - `release-gate.sh` contains the literal `# croft-release-gate: 1`;
-     - `.github/workflows/release.yml` and `auto-release.yml` exist under the file names `quiet`
-       uses.
-3. **Static:** `bash -n` and `shellcheck` on both new scripts. Run the test under the bash you
-   report (`bash --version`, which must be 4.4 or later).
+  No helper relies on `set -e`: bash ignores it inside functions called from `if`, `while`, `&&`,
+  `||` or `!`. Every step checks its own status.
+- **G3. Return codes:**
+  - **0** means yes, or done;
+  - **1** means a valid "no", or a refusal for a stated reason;
+  - **2** means "could not check": an error, or invalid input;
+  - **3** is used only where stated.
+- **G4. Output:**
+  - messages go to stderr;
+  - stdout carries only the documented output;
+  - every write to GitHub, `$STATE` or a tag is preceded by its checks and followed by a read-back.
 
-**Evidence (into the final evidence commit).**
-- **Before the change:** the test fails, because the helpers file is missing. **After:** it
-  passes. Quote both.
-- **Break-it-once on two of the traps:**
-  - drop `workflow_exists` from `quiet`: the unknown-workflow case returns 0, and the test goes
-    red;
-  - drop `|| { err "fetch failed"; return 2; }` from `gated`: the fetch-fails case returns the stale
-    script's answer, and the test goes red.
-  - Revert both; the test passes again. Quote all of it.
-- **The commit it came from:** name the commit whose helpers file the test ran on. The owner sources
-  exactly that file (owner step 0).
+### 5b. The contracts
+
+Where a step below says "requires", a failed requirement returns that requirement's code and writes
+nothing.
+
+| Helper | Checks and does | Output | Returns |
+|---|---|---|---|
+| `stable_tags` | `git ls-remote --tags --refs origin`; keeps `^v[0-9]+\.[0-9]+\.[0-9]+$`; sorts newest first with `sort -V` | one tag per line, possibly none | 0; 2 if `ls-remote` fails |
+| `latest_tag` | the first of `stable_tags` | the tag | 0; 1 if there is no stable tag; 2 on error |
+| `tag_commit TAG` | requires a stable-tag argument; the peeled `^{}` commit for an annotated tag, else the tag's own | 40-hex commit | 0; 1 if the tag is not on origin; 2 on error or a bad argument |
+| `released_at` | `ls-remote origin refs/heads/released` | 40-hex commit, or nothing when the branch is absent | 0; 2 on error, or when a non-empty listing doesn't parse to 40 hex (GLM r10 M11) |
+| `note KEY VALUE` / `noted KEY` | `KEY` must be `T` or `L` in both (MiMo r10 M6), `VALUE` a stable tag; `note` writes atomically (temporary file, then rename) | `noted` prints the value | 0; 2 on a bad argument, a missing file ("do step 2.3 first, in this clone"), or an invalid content |
+| `has_images TAG` | lists **every page** of the GHCR versions of `croft-api` and of `croft-web`; a version counts only if its `tags` contains `X.Y.Z`; `tags` being `null` or `[]` means absent | — | 0 if both images exist; 1 if neither; **3** if exactly one; 2 if the API fails or on a bad argument |
+| `newest_with_images` | walks the 10 newest `stable_tags`, calling `has_images` | the first tag with both images; each newer image-less tag is reported on stderr as unreleased | 0; 1 if none within the 10; **3, propagated**, if a half-imaged tag comes first (MiMo r10 I1, GLM r10 M1); 2 on error |
+| `fix_T` | requires both workflows `disabled_manually` (it belongs to step 2.3); `T` from `newest_with_images`, `L` from `latest_tag`; writes both with `note` and reads them back | `T=… L=…` | 0; propagates 1, 2 and 3; 1 if a workflow is not disabled |
+| `sync_released` | requires both workflows `disabled_manually` (the check-then-write window is safe only during the freeze, MiMo r10 M7); requires `newest_with_images` to equal `noted T` (else 1); `C` = `tag_commit T`. `released` absent: create it at `C`. At `C`: nothing to do. Behind `C` (compare says `ahead`): fast-forward with `force=false`. Anything else: 1, no write. Then requires `released_at` to equal `C` (else 2) | `released at C = T` | 0; 1 refused; 2 on error or a read-back mismatch |
+| `new_tag` | compares `latest_tag` with `noted L` | the newer tag, or nothing | 0; 2 on error |
+| `expected_flux_revision` | `noted L` and `tag_commit L` (GLM r10 M5) | `<L>@sha1:<commit>` | 0; 2 on any error, with nothing on stdout |
+| `gated REF` | fetches `origin main` and tags; requires `origin/main:.github/scripts/release-gate.sh` to exist, be non-empty and contain the literal `# croft-release-gate: 1`; runs it on `REF` | the script's reason line | the script's 0, 1 or 2; any other code becomes 2; a failed requirement is 2 |
+| `workflow_state FILE` | `gh api repos/$REPO/actions/workflows/FILE`; requires `.path` to be `.github/workflows/FILE` | the state | 0; 2 on error or a path mismatch |
+| `assert_workflow_state FILE STATE` | `STATE` is `active` or `disabled_manually` | — | 0 if equal; 1 if not; 2 on error (MiMo r10 I2, GLM r10 M2/M10) |
+| `quiet` | for `auto-release.yml`, then `release.yml`: `workflow_state` must succeed; `gh run list --workflow FILE --limit 100 --json status,databaseId` must succeed **and list at least one run**, because both workflows have history and an empty list means the selection matched nothing (the vacuous-pass family). Unfinished means `status != completed`. State in a comment the assumption that an unfinished run is among a workflow's 100 newest (MiMo r10 M2) | the unfinished runs, on stderr | 0 if none; 1 if some; 2 if any check fails |
+| `wait_quiet` | `quiet` until it returns 0 twice in a row at least 120 s apart; after a 1, wait 30 s and start again | — | 0; 2 as soon as `quiet` returns 2 |
+| `preflight` | read-only. It prints `gh --version` (GLM r10 M7) and requires: `sort -V` orders `v0.10.0` after `v0.9.0`; `origin` is exactly `git@github.com:stevedcc/croft(.git)` or `https://github.com/stevedcc/croft(.git)`, anchored at both ends (GLM r10 M4); `gh auth status`; `.permissions.admin` true on the repository (rulesets and workflow toggles need it, GLM r10 M13); both workflows `active`; `quiet` is 0; `newest_with_images` is 0 | the `T` the cut-over would pick | 0 only if all pass; otherwise the first failing requirement's code |
+| `tag_next_patch` | fetches main and tags; pins `H` = `origin/main^{commit}`; `N` = `latest_tag`; an empty `N..H` means nothing to do. Then it requires: `H`'s newest `ci` run (push event on main) completed with `success` (the README's hand-tag rule, GLM r10 M6); `gated H` is 0, passing a 1 or 2 through as is (GLM r10 M3); `v` = `N` with the patch number plus one; `v` is not yet on origin (else 1, "taken, run again"); `v` doesn't exist locally only (else 2, "leftover local tag: delete it", MiMo r10 M4); the answer `y` at a prompt (else 1). Then it creates and pushes `v` on `H`, and reads back that origin's `v` points at `H` (else 2). If the push fails, it deletes the local tag | messages; `tagged v on H` | 0 when tagged or nothing to do; 1 refused; 2 on error |
+| `cutover_done` | removes `$STATE` | — | 0; 2 on failure |
+
+### 5c. The test, `.github/scripts/cutover-helpers-test.sh`
+
+- **It never contacts GitHub or the real origin, and never touches your worktree, index or
+  branches.** Everything happens in a `mktemp -d` directory with an EXIT trap.
+- **Its own first assertion** is that the clone's `origin` is the temporary bare repository, before
+  any helper runs, because `gated` fetches.
+
+**Fixtures:**
+- **A real bare repository as `origin`,** holding:
+  - an annotated and a lightweight stable tag;
+  - a pre-release tag;
+  - `v0.9.0` and `v0.10.0`;
+  - more than 10 stable tags for the 10-tag window;
+  - `release-gate.sh` variants on `main`, as each case needs.
+- **A real clone of it as the working repository,** set up with `user.name`, `user.email`,
+  `commit.gpgsign=false` and `tag.gpgSign=false` (GLM r10 M8).
+- **`preflight`'s origin check** points at the real URL. The test sets one documented variable, read
+  only by `preflight`, that replaces the expected origin. That is the file's only test hook.
+
+**The stub `gh`** goes first on `PATH`. It models the real gh for exactly the calls the helpers
+make. GLM r10 checked these behaviours in cli/cli's source:
+- **An unknown workflow file:** `gh api …/workflows/F` and `gh run list --workflow F` exit 1, print
+  an error on stderr, and print nothing on stdout.
+- **A disabled workflow (`disabled_manually`):** it resolves by file and its runs list normally.
+- **`gh run list --workflow F --json …` with no runs** prints `[]` and exits 0. Run lists are keyed
+  by the `--workflow` argument, so each workflow can be busy or empty on its own.
+- **`--jq`** is applied with the real `jq`, raw output as gh gives it (a `null` result prints an
+  empty line).
+- **`--paginate --jq`** applies the filter **per page**. Fixtures keep one file per page.
+- **`git/refs` POST and PATCH are applied to the bare origin** (GLM r10 I3):
+  - POST runs `git update-ref`, and fails with exit 1 if the ref exists;
+  - PATCH with `force=false` fails with exit 1 unless the new commit descends from the old one.
+- **`compare`'s status** is computed from the bare repository with `git merge-base`.
+- **The rest:** `auth status`, the repository's `permissions` and the `ci` runs per commit come from
+  per-case files.
+- **Every call is logged with its arguments.** Writes are asserted by their exact arguments.
+- **What no offline stub can prove, as a residual:** the exact API paths against GitHub, and gh's
+  gojq versus jq. MiMo r10 I5's live point is covered by `quiet`'s non-empty requirement on the
+  disabled workflow at step 2.3.
+
+**Other stubs:**
+- `sleep` records its argument and returns at once.
+- The prompt's answer comes on stdin.
+- One case needs a malformed `ls-remote` line for `released_at`. A small `git` wrapper intercepts
+  only that call, in that case only.
+
+**Required cases.** Assert exact return codes, not just "non-zero". Call each owner entry point
+(`preflight`, `fix_T`, `sync_released`, `quiet`, `wait_quiet`, `new_tag`, `expected_flux_revision`,
+`assert_workflow_state`, `tag_next_patch`, `cutover_done`) both bare in a
+`set -euo pipefail; shopt -s inherit_errexit` sub-shell and inside `if`.
+- **`stable_tags` / `latest_tag`:** no tags (1); only a pre-release (1); `v0.10.0` beats `v0.9.0`;
+  `ls-remote` fails (2).
+- **`tag_commit`:**
+  - annotated (peeled), lightweight, absent (1);
+  - a bad argument (2), and a missing argument (2, with a message, not `set -u`).
+- **`released_at`:** absent (empty, 0); present; a malformed line (2).
+- **`note` / `noted`:** a round trip; a bad key (2); a bad value (2); a missing file (2, with the
+  message).
+- **`has_images`:**
+  - both present (0), one (3), none (1);
+  - the version only on page 2 (0);
+  - `tags: null` and `tags: []` (absent);
+  - the tag at index 0 of `tags`;
+  - the listing fails (2).
+- **`newest_with_images`:**
+  - picks the newest with both images, and reports newer image-less tags;
+  - a half-imaged tag first (3, **propagated**);
+  - none within the 10 newest (1), with an image-bearing 11th tag that must not be picked;
+  - an error (2).
+- **`fix_T`:**
+  - writes and reads back `T` and `L`, with `L` newer than `T`;
+  - a workflow still `active` (1);
+  - propagates 3 and 2.
+- **`sync_released`**, after each case asserting the bare origin's `released` and the stub log:
+  - create;
+  - identical (no write call);
+  - fast-forward;
+  - `behind` and `diverged` (1, no write);
+  - a newer tag gained images (1, no write);
+  - a workflow not disabled (1, no write);
+  - compare, POST and PATCH failures (2);
+  - **a read-back mismatch**: a stub hook moves the ref after an accepted PATCH (2).
+- **`new_tag`:** none; a newer tag.
+- **`expected_flux_revision`:** the value; a missing `L` (2, empty stdout).
+- **`gated`:**
+  - the fetch fails;
+  - `git show` fails;
+  - the script is empty;
+  - the script lacks the marker literal (each 2);
+  - the script's 0, 1 and 2 are passed through, and another code becomes 2.
+- **`workflow_state` / `assert_workflow_state`:**
+  - active;
+  - `disabled_manually` (resolves; 0 or 1 as asserted);
+  - unknown file (2);
+  - a path mismatch (2).
+- **`quiet`:**
+  - a disabled workflow with history and no unfinished run (0);
+  - busy in `auto-release.yml` only (1), and in `release.yml` only (1);
+  - an unknown workflow (2);
+  - a listing failure (2);
+  - **an empty run list for one workflow (2)**;
+  - auto-release is listed before release, as the stub log shows.
+- **`wait_quiet`:**
+  - 0/0;
+  - 1/1/0/0;
+  - 0/1/0/0 (all end 0, with the sleeps recorded);
+  - 2 at either position (2).
+- **`preflight`:** all pass (0, prints `T`), and each requirement failing alone, with its code:
+  - origin wrong, including a host prefix such as `notgithub.com`;
+  - `sort -V` (through a stub `sort`);
+  - not logged in;
+  - not admin;
+  - a workflow disabled;
+  - busy;
+  - no images.
+- **`tag_next_patch`:**
+  - nothing to tag (0, no tag);
+  - `ci` not green (1);
+  - not gated (1), and `gated` erroring (2);
+  - answered `n` (1, no tag);
+  - `v` already on origin (1);
+  - a leftover local tag (2);
+  - the push refused (1, the local tag removed);
+  - **success**: with `N = v0.8.1`, `v0.8.2` exists on the bare origin and points at `H`
+    (MiMo r10 I4).
+- **`cutover_done`:** removes `$STATE` (0).
+- **Cross-file assertions:**
+  - `release-gate.sh` contains the literal `# croft-release-gate: 1`;
+  - `.github/workflows/release.yml` and `auto-release.yml` exist under the file names `quiet` uses;
+  - executing the library directly exits 2 (G1).
+
+**Prerequisites** (GLM r10 M8):
+- `jq` and bash 4.4 or later. Report `bash --version`.
+- `shellcheck` on both scripts if it is installed, as in items 1 and 4; say so if it isn't.
+- `bash -n` always.
+- The test is not wired into `ci.yml` (MiMo r10 M5). Say so in the commit message.
+
+### 5d. Evidence (into the final evidence commit)
+
+- **Before:** the test fails, because the library is missing. **After:** it passes. Quote both.
+- **Break-it-once,** twice. Each is a break that a faithful stub reveals (GLM r10 I1: a real gh
+  fails for an unknown workflow, so "drop `workflow_exists`" would show nothing):
+  1. **In `quiet`, drop the "at least one run listed" requirement.** The case "an empty run list for
+     one workflow", a faithful `[]` exit 0, then returns 0 instead of 2, and the test goes red.
+  2. **In `gated`, drop the marker-literal requirement.** In the case where `origin/main` holds a
+     non-empty `release-gate.sh` without the marker that exits 0 for any input, `gated` returns 0
+     instead of 2, and the test goes red.
+  - Revert both; the test passes. Quote all of it.
+- **Name the commit whose library the test ran on.** The owner loads exactly that file (see "The
+  helpers (item 5)" under "Owner actions"; MiMo r10 M8).
 
 ## Finally
 
@@ -1138,91 +1120,87 @@ Steps 0-6 run back to back, by the owner or by the orchestrator with the owner's
 - **Before the merge,** both workflows on main are the old ones, and the base follows the newest
   `v*` tag by semver until step 4.
 - **After the merge,** every new `auto-release.yml` run is item 4's copy and refuses ungated
-  commits. So **step 6 needs no `ci` wait**.
+  commits (step 6 draws the consequence).
 - **What code can't guard** is the ungated-commit rule in item 3. During the cut-over, step 2.3
   enforces most of it by disabling `release.yml`, and the optional tag ruleset in step 2.4 enforces
   the tag part. Afterwards it is a rule.
 
 ### The helpers (item 5)
 
-The owner runs the cut-over from **item 5's tested file**, never from text pasted out of this brief
-(GLM r9 I2).
+The owner runs the cut-over from **item 5's tested file**, never from text pasted out of this brief.
 - Open a fresh sub-shell (`bash` 4.4 or later) at the root of a croft clone.
-- Load exactly the commit whose test run is quoted in the evidence:
+- Load exactly the commit whose test run is quoted in the evidence. `S` is its full 40-character
+  sha:
   ```bash
   set -euo pipefail; shopt -s inherit_errexit
-  S=<the evidence's helpers commit>          # reviewed and tested
+  S=<full sha of the evidence's library commit>
   git fetch origin "$S"
-  mkdir -p "$(git rev-parse --absolute-git-dir)/croft-cutover"
-  git show "$S:.github/scripts/cutover-helpers.sh" > "$(git rev-parse --absolute-git-dir)/croft-cutover/helpers.sh"
-  source "$(git rev-parse --absolute-git-dir)/croft-cutover/helpers.sh"
+  d="$(git rev-parse --absolute-git-dir)/croft-cutover"; mkdir -p "$d"
+  git show "$S:.github/scripts/cutover-helpers.sh" > "$d/helpers.sh"
+  source "$d/helpers.sh"
   ```
-- `set -e` ends the sub-shell when a top-level call fails: a failed check stops the cut-over.
-  Re-enter with a new sub-shell and the same lines. State lives in `.git/croft-cutover/`.
+- **How failures behave** (MiMo r10 I3):
+  - A **bare** call that returns non-zero ends the sub-shell. That is intended for checks: the
+    cut-over stops there.
+  - Where a "no" is an expected answer, the step calls the helper as
+    `helper || echo "returned $?"`, so the sub-shell survives and the owner reads the message.
+  - After the sub-shell has ended, re-enter with a new sub-shell and the same lines, and continue at
+    the step that stopped. State lives in `.git/croft-cutover/`.
 
 ### The steps
 
-0. **Preflight**, read-only: `preflight`. It checks:
-   - `sort -V`, and that `origin` is `stevedcc/croft`;
-   - that `gh` is logged in;
-   - both workflows' state (both must be `active`);
-   - `quiet`;
-   - the `T` the cut-over would pick.
-
-   Fix anything it reports before step 1 (GLM r9 M10, MiMo r9 M5).
-1. **The `released` ruleset**, named **"croft: released branch"** (GLM r9 M10). Create it only if no
-   ruleset of that name exists. Target `refs/heads/released`, with `deletion` and
-   `non_fast_forward` only.
+0. **Preflight**, read-only: `preflight`. It checks what its contract (5b) lists and prints the `T`
+   the cut-over would pick. Fix anything it reports before step 1.
+1. **The `released` ruleset**, named **"croft: released branch"**. Create it only if no ruleset of
+   that name exists. Target `refs/heads/released`, with `deletion` and `non_fast_forward` only.
    - It blocks neither the creation nor a fast-forward.
    - With no `update`, `pull_request` or `required_status_checks` rule, the workflow can still move
      the branch (GLM F10).
 2. **Freeze, race-free** (MiMo r6 C1 and I1):
-   1. `gh workflow disable auto-release.yml -R stevedcc/croft`. From now on no auto-release run
-      starts.
+   1. `gh workflow disable auto-release.yml -R stevedcc/croft`, then
+      `assert_workflow_state auto-release.yml disabled_manually` (GLM r10 M10).
       - "Disabling a workflow allows you to stop a workflow from being triggered" ("Disabling and
         enabling a workflow").
       - Whether a `workflow_run` event that arrives meanwhile is dropped or delivered later is not
         documented. Either way is safe: a later delivery would come after step 6, so it is judged
-        by item 4's copy (MiMo r7 M3, GLM r7 Minor 1).
-   2. `wait_quiet`.
-      - It lists by workflow file, auto-release first, twice at least 2 minutes apart. The reasoning
-        is in `quiet`'s comment.
-      - Unfinished runs are waited out, never cancelled.
-      - "Disabling a workflow doesn't cancel its existing runs" ("Disabling and enabling a
-        workflow"), which is why this wait exists.
+        by item 4's copy.
+   2. `wait_quiet`. Unfinished runs are waited out, never cancelled. "Disabling a workflow doesn't
+      cancel its existing runs" ("Disabling and enabling a workflow"), which is why this wait
+      exists.
    3. **Disable `release.yml` and fix `T`:**
-      1. `gh workflow disable release.yml -R stevedcc/croft`. Disabled, it can't be dispatched or
-         re-run, and no tag push triggers it: "You can't re-run a workflow run, or any of its jobs,
-         while the workflow is disabled" ("Re-running workflows and jobs"; MiMo r7 M3).
+      1. `gh workflow disable release.yml -R stevedcc/croft`, then
+         `assert_workflow_state release.yml disabled_manually`.
+         - Disabled, it can't be dispatched or re-run, and no tag push triggers it: "You can't
+           re-run a workflow run, or any of its jobs, while the workflow is disabled"
+           ("Re-running workflows and jobs").
       2. `wait_quiet` again: a tag created between 2.2 and the disable started a run, which must
          finish.
-      3. `fix_T`. It notes `T`, the **newest stable tag whose two images exist**, and `L`, the
-         newest stable tag of all (MiMo r9 I2, GLM r9 I1).
+         - Its `quiet` lists the now-disabled `release.yml` by file and requires a non-empty list.
+           That is the live check that listing still works after the disable (MiMo r10 I5).
+      3. `fix_T`. It notes `T`, the newest stable tag whose two images exist, and `L`, the newest
+         stable tag of all.
       - **A tag newer than `T` has no images.** That is either because its run failed before the
         image push, or because it was created after the disable. It is **unreleased**: the
         cut-over leaves it alone. After step 6 it may be dispatched only if `gated`; otherwise its
-        changes ship with step 7's tag. (This is the one statement of that rule; GLM r9 M13.)
-      - So there is no forced abort and no deadlock. Production's images are `T`'s (the
-        ImagePolicy picks the highest semver tag that has images), and the seed puts the base on
-        `T` too.
-      - `fix_T` stops only on errors (2), and on a tag with **one** of its two images (3). A
-        half-failed run needs a look before anything is seeded.
-   4. **Optional, the owner's call (GLM r7 I1, GLM r8 M4): enforce "no new tags".** If no ruleset
-      named **"cut-over: no new release tags"** exists (MiMo r9 M6), create one on `refs/tags/v*`
-      with a `creation` rule and no bypass. It comes only now, after both waits: earlier, it could
-      fail an in-flight auto-release run's tag push. A wrong `v*` tag can't be undone, because
-      "protect release tags" has `non_fast_forward`, `deletion` and `update` with no bypass.
+        changes ship with step 7's tag. (This is the one statement of that rule.)
+      - Production's images are `T`'s, because the ImagePolicy picks the highest semver tag that
+        has images. The seed puts the base on `T` too.
+      - **If `fix_T` returns 3,** a tag has only one of its two images: a half-failed run. Look
+        before anything is seeded. **If it returns 2,** fix the error and repeat 2.3.3.
+   4. **Optional, the owner's call: enforce "no new tags".** If no ruleset named **"cut-over: no new
+      release tags"** exists, create one on `refs/tags/v*` with a `creation` rule and no bypass.
+      - It comes only now, after both waits: earlier, it could fail an in-flight auto-release run's
+        tag push.
+      - A wrong `v*` tag can't be undone, because "protect release tags" has `non_fast_forward`,
+        `deletion` and `update` with no bypass.
    5. Create no `v*` tag until step 6.
 3. **Seed:**
-   - `quiet` (one more check, for a run created late from a `ci` that finished just before 2.1;
-     GLM r7 Minor 2).
-   - Then `sync_released`. It creates `released` at `T`'s commit, or fast-forwards it there, and
-     reads it back.
-   - It refuses, with no write, if a tag newer than `T` has gained images since 2.3, or if
-     `released` is behind or diverged. It is safe to repeat.
-   - **The Flux check** (MiMo r9 I3). Until the repoint, the semver ref governs, so
-     `flux get sources git croft -n flux-system` shows `L`:
-     `$(noted L)@sha1:$(tag_commit "$(noted L)")`.
+   - `quiet` (one more check, for a run created late from a `ci` that finished just before 2.1).
+   - Then `sync_released`.
+   - **The Flux check.** Until the repoint, the semver ref governs, so
+     `flux get sources git croft -n flux-system` must show `$(expected_flux_revision)`, which is
+     `L`. Flux may lag a reconcile behind, so wait for its next one before calling a mismatch
+     (MiMo r10 M1).
      - With `L` = `T`, nothing changed.
      - With `L` newer than `T`, the cluster runs base `L` on images `T`, as it has since `L` was
        created. Step 4 ends that.
@@ -1234,41 +1212,37 @@ The owner runs the cut-over from **item 5's tested file**, never from text paste
    - Commit and push the flux repo.
    - Wait until `flux get sources git croft -n flux-system` is Ready at `released@sha1:$(released_at)`.
      That is base `T` on images `T`: the matched pair.
-   - **Then check, never sync:** `X=$(new_tag)` reports tags newer than `L`, so the unreleased tags
-     already known at 2.3 are not reported again (GLM r9 M6). `X` must be empty.
+   - **Then check, never sync:** `X=$(new_tag)`, and `X` must be empty.
    - **If it isn't,** someone broke 2.5 after 2.3. `X` has no images, because `release.yml` is
      disabled. Leave `released` alone: the repoint has just restored the matched pair. `X` is
      unreleased (2.3).
 5. **Merge:**
-   - Repeat the "When" diff after `git fetch origin` (GLM r8 M10). If it prints anything, don't
-     merge: abort, merge main into the branch, repeat H7 and H7b, and restart at "When" (MiMo r9
-     M7).
+   - Repeat the "When" diff after `git fetch origin`. If it prints anything, don't merge: abort,
+     merge main into the branch, repeat H7 and H7b, and restart at "When".
    - Merge the PR with a merge commit.
    - Then `X=$(new_tag)`, with the same reading as in step 4.
-6. **Unfreeze**, in this order (MiMo r8 M4, GLM r8 M4):
+6. **Unfreeze**, in this order:
    1. Delete "cut-over: no new release tags" if it exists, and check that
       `gh api repos/stevedcc/croft/rulesets --jq '.[].name'` no longer lists it.
    2. `gh workflow enable release.yml -R stevedcc/croft`.
    3. `gh workflow enable auto-release.yml -R stevedcc/croft`.
-   4. `workflow_states`: both must be `active`. A resume after a crash inside step 6 starts with
-      this check (GLM r9 M10).
-   - No `ci` wait: item 4 refuses ungated commits.
+   4. `assert_workflow_state release.yml active` and `assert_workflow_state auto-release.yml active`.
+      A resume after a crash inside step 6 starts with these two checks.
+   - **No `ci` wait:** item 4 refuses ungated commits.
    - From here on, a gated stable release moves `released` when green, and a red one moves nothing.
    - A new tag from now on can be a legitimate gated release, for example a Renovate commit merged
-     after the merge (MiMo r7 M1). Judge it with `gated <tag>`.
-7. **Recommended:** `tag_next_patch` (GLM r6 M5, MiMo r7 I3, GLM r8 M3, GLM r9 M1 and M2).
-   - It fetches, pins main's head `H`, recomputes the newest tag `N`, and lists `N..H`.
-   - It checks `gated "$H"`, asks before creating and pushing the next patch on that same `H`, and
-     says to re-run itself if auto-release took the tag first.
-   - Its failures return instead of ending the sub-shell mid-way.
-   - "Not gated" after the merge means stop.
-8. **Always, whether or not you did step 7:** `cutover_done` removes `.git/croft-cutover/`
-   (MiMo r9 M2, GLM r9 M9).
-9. **The ungated-commit rule** (item 3) applies from the freeze on; its scope is stated there.
-   - **Optional, the owner's call (GLM r2 M8, MiMo r7 I2):** delete the pre-merge runs of **both**
-     workflows (`gh run delete <id>`), so they can't be re-run at all. This loses their logs,
-     including the record of the #135 incident, so keep the red runs' URLs and failing lines in
-     #135 first.
+     after the merge. Judge it with `gated <tag> || echo "returned $?"`.
+7. **Recommended:** `tag_next_patch || echo "returned $?"`. Its contract is in 5b.
+   - **"Taken, run again":** run it again.
+   - **Any other non-zero:** read the message before going on. "Not gated" after the merge means
+     stop and look.
+   - The `|| echo` keeps the sub-shell alive, so step 8 runs in the same shell (MiMo r10 I3).
+8. **Always, whether or not you did step 7, and also after any earlier stop:** `cutover_done`. If the
+   sub-shell has ended, load the helpers again first.
+9. **The ungated-commit rule** (item 3) applies from the freeze on; see item 3 for its scope.
+   - **Optional, the owner's call:** delete the pre-merge runs of **both** workflows
+     (`gh run delete <id>`), so they can't be re-run at all. This loses their logs, including the
+     record of the #135 incident, so keep the red runs' URLs and failing lines in #135 first.
 10. **If item 2's evidence shows GitHub refusing the fast-forward** (no `workflows` permission for
     `GITHUB_TOKEN`), there is no merge until the owner decides between:
     - a GitHub App or fine-grained token with `contents` and `workflows` write, as a secret for the
@@ -1293,7 +1267,7 @@ It applies at any step before the merge (MiMo r7 M4, GLM r7 Minor 7). Undo only 
 2. Delete "cut-over: no new release tags" if it exists, and check that it is gone. This comes
    **before** the enables (GLM r8 M4).
 3. Enable whatever step 2 disabled: `release.yml` first, then `auto-release.yml`. Then
-   `workflow_states`.
+   `assert_workflow_state` on both, for `active`.
 4. Leave `released` where it is. Nothing follows it, and the next attempt's `sync_released`
    fast-forwards it.
 5. `cutover_done`: the next attempt fixes `T` and `L` afresh at its own step 2.3.
@@ -1311,7 +1285,7 @@ repeat-safe.
 | The procedure as written, then a gated release | Moves only on a green stable release (`base` job) | Tagged only after smoke | **Yes** |
 | A release run in flight at the freeze | `wait_quiet` waits it out; its tag becomes `T` if both images exist | As the old workflow did, before 20b | **Yes, nothing new** |
 | A tag newer than `T` with no images (its run failed, or created after the disable; MiMo r9 M3, GLM r9 M8) | Semver follows it until the repoint, which restores `T` | `T` | **Transient** (as since that tag was created); the tag is unreleased (2.3) |
-| A tag with only one of its two images | — | — | `fix_T` stops (3): look before seeding |
+| A tag with only one of its two images | — | — | `fix_T` returns 3 (propagated from `has_images`): look before seeding |
 | A tag created after 2.3, before the repoint is Ready (breaks 2.5; the optional ruleset prevents it) | Semver follows it until Ready, then `released` (`T`); step 4 checks and does not sync | None | **Transient;** unreleased |
 | A tag created after the repoint (breaks 2.5) | Stays on `released` | None | **Yes;** unreleased |
 | A Renovate commit merged before step 5, with `ci` finishing after step 6 | Stays | Nothing: item 4 refuses it | **Yes;** it ships with step 7's tag |
@@ -1592,6 +1566,56 @@ GLM r9 and MiMo r9 (reviewed e996616):
 - **GLM M13:** the unreleased-tag rule is stated once (2.3), and the time scope once (item 3).
 - **GLM, outside the diff:** the README bullets no longer point at brief-internal helpers or
   steps.
+
+GLM r10 and MiMo r10 (reviewed af6f3b5). The controller's process decision: item 5 is rewritten as
+contracts, required test cases and stub fidelity rules. The findings against the bash-in-prose are
+dispositioned against the contracts.
+- **MiMo I1 / GLM M1:** 3 is propagated through `newest_with_images` and `fix_T`; the cases are
+  required.
+- **MiMo I2 / GLM M2, M10:** `assert_workflow_state` asserts the state, and is called after each
+  disable, after the unfreeze and in the abort. `preflight` requires both workflows `active`.
+- **MiMo I3:** the procedure states that a bare non-zero ends the sub-shell. Steps 6 (`gated`) and 7
+  use `|| echo "returned $?"`, and step 8 runs after any stop.
+- **MiMo I4 / GLM I2:** the required cases cover every helper, including `fix_T`, `preflight`,
+  `assert_workflow_state`, `expected_flux_revision`, `cutover_done`, `tag_next_patch`'s success, the
+  local-tag case, `sync_released`'s read-back and API failures, pagination, the 11th tag and
+  disabled workflows. Exact codes are asserted.
+- **MiMo I5 / GLM I3:**
+  - the stub fidelity rules (unknown workflow exits 1, disabled lists, `[]` for no runs, per-page
+    `--jq`, ref writes applied to the bare origin, compare from the repository);
+  - a `git` wrapper only for the malformed `ls-remote` case;
+  - the residual that no stub proves is stated;
+  - the live check that a disabled workflow still lists comes from `quiet`'s non-empty
+    requirement at 2.3.2.
+- **GLM I1:** the break-it-once checks are ones a faithful stub reveals: `quiet`'s non-empty
+  requirement and `gated`'s marker requirement. "Drop `workflow_exists`" is withdrawn, because a
+  real gh fails for an unknown workflow.
+- **MiMo M1:** the Flux lag caveat is back.
+- **MiMo M2:** the 100-run window assumption is required as a comment in `quiet`.
+- **MiMo M3:** the break-it-once fixtures are named in 5d, and run lists are keyed by `--workflow`.
+- **MiMo M4:** `tag_next_patch` separates "taken on origin" (1) from "leftover local tag" (2).
+- **MiMo M5:** the item 5 test is not wired into `ci.yml`, stated.
+- **MiMo M6:** argument rules (G2) and the `T`/`L` key check in both `note` and `noted`. Invalid
+  input is 2 under G3, so `note` refusing a bad value returns 2 by definition. **MiMo's "should be
+  1" is rejected:** 1 is reserved for a valid "no".
+- **MiMo M7:** `sync_released` requires both workflows disabled.
+- **MiMo M8 / GLM M9:**
+  - "the owner loads exactly that file" points at the loading block;
+  - "steps 0-8, of which 0-6 run back to back" is named consistently;
+  - the facts line no longer says "computes the newest tag".
+- **MiMo M9:** G1 (sourced only).
+- **GLM M3:** `gated`'s 2 passes through `tag_next_patch`.
+- **GLM M4:** `preflight`'s origin check is anchored.
+- **GLM M5:** `expected_flux_revision` fails with empty stdout.
+- **GLM M6:** `tag_next_patch` requires a green `ci` on `H`.
+- **GLM M7:** the stub fidelity rules are pinned in 5c; `preflight` prints `gh --version`.
+- **GLM M8:** the test prerequisites are listed; the test asserts its origin is the temporary bare
+  repository.
+- **GLM M11:** `released_at` returns 2 when a non-empty listing doesn't parse.
+- **GLM M12:** no `gated` comment is prescribed any more; the contract states what it does.
+- **GLM M13:** `preflight` requires `.permissions.admin`.
+- **GLM rule-once:** "no `ci` wait" is stated only in step 6, and step 9 points to item 3 for the
+  scope.
 
 ## Out of scope
 
