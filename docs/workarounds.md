@@ -631,7 +631,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** pixel determinism needs `--disable-gpu`, `--disable-lcd-text`, `--disable-skia-runtime-opts` and `--disable-partial-raster`.
 - **Our code:** `dev/screenshot-gate/capture/CaptureTests.cs`.
 - **Fails without it:** none: manual check (the gate's compare step reports diffs).
-- **Upgrade check:** re-baseline on any Playwright or Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright and Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2; the gate was not run.
+- **Upgrade check:** re-baseline on any Playwright or Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright and Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2; the gate was not run. **Re-checked on Playwright 1.65.2 / Chromium 159 (PR #144, 2026-12-05):** the gate ran on origin/main (Playwright 1.64.1, Chromium 156.0.8078.4) and on #144 (1.65.2, Chromium 159.0.8154.6); all 28 captures are pixel-identical (byte-identical files), so the flags still give deterministic output.
 
 ### W-073: MudBlazor picker interaction in E2E
 
