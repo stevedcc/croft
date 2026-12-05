@@ -20,7 +20,7 @@ EF Core family on 11.0.0 (EF Core, Relational, Design, Tools, `dotnet-ef`,
 DataProtection.EntityFrameworkCore and Npgsql.EntityFrameworkCore.PostgreSQL), Npgsql 11.0.0
 (the driver, through the EF provider), Npgsql.OpenTelemetry 11.0.0,
 Microsoft.Extensions.Http.Resilience 11.0.1, MudBlazor 9.11.0, Markdig 1.5.0, Playwright
-1.64.1, Testcontainers 4.16.0, bUnit 2.12.5, xunit.v3 4.0.2 (the `xunit.v3.mtp-off` package,
+1.65.2 (Chromium 159.0.8154.6), Testcontainers 4.16.0, bUnit 2.12.5, xunit.v3 4.0.2 (the `xunit.v3.mtp-off` package,
 runner 4.0.1), NUnit 5.0.0 (NUnit3TestAdapter 6.3.1), Microsoft.NET.Test.Sdk 18.12.0,
 Postgres 18.
 The first sweep covered `blog-framework` at 998583c (2026-10-16) on .NET 10.0.13 (SDK 10.0.401);
@@ -37,6 +37,11 @@ whose upgrade check names EF Core, EF migrations, Npgsql, DataProtection.EntityF
 OpenTelemetry or the resilience handler (W-021, W-022, W-028, W-029, W-030, W-031, W-032,
 W-033, W-035, W-050, W-054, W-059, W-060, W-080, W-093, W-100, W-102; see their "Re-checked
 on EF Core 11.0 GA (21a)" notes); the rest are covered by the full suites passing on it.
+The move from Playwright 1.64.1 (Chromium 156.0.8078.4) to 1.65.2 (Chromium 159.0.8154.6; #152,
+2026-12-05) re-ran every entry whose upgrade check names Playwright or a browser (W-003, W-016,
+W-017, W-018, W-057, W-065, W-067, W-068, W-069, W-070, W-071, W-072, W-089, W-096, W-105;
+see their "Re-checked on Playwright 1.65.2 (#152)" notes); the manual Safari, WebKit and
+real-phone checks some of them name were not done.
 
 ## How to use it on an upgrade
 
@@ -89,7 +94,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** `type=search` brings a native clear button and decorations in WebKit and Blink, and Escape clears the field natively; the field never had either and must not grow them.
 - **Our code:** `Components/Pages/Search.razor.css` hides the `::-webkit-search-*` parts (`display: none`, `-webkit-appearance: none`); `wwwroot/js/shell.js` calls `preventDefault` on Escape for `type=search` inputs. (Since 09i the field is plain markup on Croft's own tokens, so it no longer copies MudBlazor classes or declarations; that part of the old entry is gone.)
 - **Fails without it:** `SearchPageTests` and the E2E `StaticSearchTests` cover the field; none is known to assert that the native clear button or Escape-clear is absent, so check by hand in a WebKit or Blink browser.
-- **Upgrade check:** re-check in Safari and Chrome after a browser upgrade; drop the CSS if `type=search` stops adding decorations. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** re-check in Safari and Chrome after a browser upgrade; drop the CSS if `type=search` stops adding decorations. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** still needed in Chromium: a scratch Playwright script on Chromium 159.0.8154.6 (a bare `<input type=search>` without this CSS) still gets the native clear button (`::-webkit-search-cancel-button` computes `display: inline-block`, `appearance: auto`), and Escape still empties the field; `StaticSearchTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Safari was not checked (none here), so the by-hand WebKit check is still open.
 
 ### W-004: Enhanced navigation resets `<html>` attributes to the server's copy
 
@@ -168,21 +173,21 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** a drag that starts on the outline row would scroll the page, and a pull consumes the click that follows it (a 3 px move counts as a drag).
 - **Our code:** `Components/Blog/ContentsPanel.razor.css` sets `touch-action: none` on `.toc-inline__row`, `.toc-inline__handle` and `.toc-inline__strip`; `wwwroot/js/post.js` handles the pointer gestures, including 09f item 6's touch slop.
 - **Fails without it:** E2E `MobileOutlineTests` and `MobileContentsPanelTests` (Chromium touch emulation only; real iOS and Android are a manual check).
-- **Upgrade check:** run both classes after a browser or Playwright upgrade; re-test on a real phone. **Re-checked on 11.0 RC 2 (16a):** The browser and Playwright is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** run both classes after a browser or Playwright upgrade; re-test on a real phone. **Re-checked on 11.0 RC 2 (16a):** The browser and Playwright is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `MobileOutlineTests` and `MobileContentsPanelTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Not re-tested on a real phone (not possible here); kept.
 
 ### W-017: The phone drawer's `100dvh`, own scrolling and safe-area inset
 
 - **Library:** Safari's toolbar covers `100vh`, so the drawer's last item sat under it; the home-indicator inset (`env(safe-area-inset-bottom)`) is non-zero only with `viewport-fit=cover`.
 - **Our code:** `wwwroot/app.css` sizes `.shell > .sidebar` with `height: 100vh; height: 100dvh; overflow-y: auto` and pads `#sidebar-nav` with `calc(12px + env(safe-area-inset-bottom))`; `Components/App.razor` sets `viewport-fit=cover`.
 - **Fails without it:** E2E `PhoneDrawerScrollTests` (390x500 viewport, Chromium, so it checks the CSS contract, not Safari).
-- **Upgrade check:** real Safari verification is manual; revisit when `dvh` is universal and Safari's viewport model changes. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** real Safari verification is manual; revisit when `dvh` is universal and Safari's viewport model changes. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `PhoneDrawerScrollTests` passes (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name); that is the Chromium CSS contract only. The real-Safari check was not done (no Safari here); kept.
 
 ### W-018: The outline's natural-height measurement and scroll-anchoring handling
 
 - **Library:** browser scroll anchoring and layout timing: with the pinned or open state classes applied the panel's box measures the row (48 px plus border) instead of the natural block, and resetting the inline height restarts the margin transition, pulsing the footprint for a frame, which scroll anchoring chases so the pin flips back.
 - **Our code:** `wwwroot/js/post.js` `measurePanelFootprint` removes the state classes, measures the list block's own box, then restores them, and leaves the inline height and `margin-bottom` alone; `applyPanelState` always sets `height` and `margin-bottom` so they add up to the footprint (the drawer overflows its slot instead of moving the text).
 - **Fails without it:** E2E `MobileOutlineTests`, `PostRailStickyTests` and `ScrollSpyTests` (Chromium only; Safari behaviour is a manual check).
-- **Upgrade check:** after a browser or Playwright upgrade run those classes, then clear the inline height in `measurePanelFootprint` and see whether the outline sticks at 49 px again. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** after a browser or Playwright upgrade run those classes, then clear the inline height in `measurePanelFootprint` and see whether the outline sticks at 49 px again. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `MobileOutlineTests`, `PostRailStickyTests` and `ScrollSpyTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Probe: with `panelEl.style.height = ''` and `panelEl.style.marginBottom = ''` added at the top of `measurePanelFootprint` (the old clearing), `MobileOutlineTests.PostPage_AcrossThePinThreshold_NoFrameShowsAnEmptyAreaUnderTheRow` fails (27 frames in which the block is more than 8 px taller than the 48 px row while the list is not painted; 40 in a first run), and the other 29 tests of those classes and `MobileContentsPanelTests` pass (none asserts the 49 px stick itself, so that symptom was not observed either way). Reverted, all 30 pass again. Still needed.
 
 ### W-085: The previous post's scroll listeners are torn down after an enhanced navigation
 
@@ -531,14 +536,14 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** multi-line clamping uses the prefixed box model (`display: -webkit-box`, `-webkit-box-orient`).
 - **Our code:** `PostCard.razor.css` (title, subtitle, summary) and `RelatedPosts.razor.css` (title).
 - **Fails without it:** `CardCssContractTests` (pins `-webkit-line-clamp` 3 and 2).
-- **Upgrade check:** the unprefixed `line-clamp` can replace it once supported everywhere. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** the unprefixed `line-clamp` can replace it once supported everywhere. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** still needed in Chromium: on Chromium 159.0.8154.6 `CSS.supports('line-clamp', '2')` is false and a block with unprefixed `line-clamp: 2` is not clamped (a scratch Playwright script), while `-webkit-line-clamp` is supported. Firefox and Safari were not checked; `CardCssContractTests` pass.
 
 ### W-089: A hidden mirror measures where each source line of the Markdown box starts
 
 - **Library:** a `textarea` gives no position for a source line once long lines wrap, so the Preview's scroll sync cannot compute it from `lineHeight`.
 - **Our code:** `editor.js` `sourceLineTops`: one hidden div per source line with the textarea's box metrics, rebuilt when the text or the width changes.
 - **Fails without it:** none for short lines (`EditorLayoutTests.ScrollingTheMarkdownBox_BringsThePreviewToTheBlockOfItsTopLine` uses unwrapped lines). Manual check: scroll a post with long wrapped paragraphs and see the Preview follow.
-- **Upgrade check:** a browser or CSS upgrade that exposes line boxes of a textarea would replace the mirror. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** a browser or CSS upgrade that exposes line boxes of a textarea would replace the mirror. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** no automated check exists; `EditorLayoutTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). The manual check (scroll a post with long wrapped paragraphs) was not done; kept.
 
 ## Tier E: test infrastructure (no production effect; upgrade work for the suites)
 
@@ -589,49 +594,49 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** Playwright's `waitForFunction` does not await async predicates (a pending promise counts as truthy); `FillAsync` fires one input event only for newline-free text (newlines burst per line and hang above about 22K characters).
 - **Our code:** `AdminTests` and `CircuitAdmissionTests` (the wait until A's circuit slot is free) poll with a synchronous XHR; `LongPostEditorTests` fills newline-free text.
 - **Fails without it:** `AdminTests` and `LongPostEditorTests`.
-- **Upgrade check:** re-run both on a Playwright upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright 1.64 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** re-run both on a Playwright upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright 1.64 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `AdminTests` and `LongPostEditorTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Not probed by removal (the check asks for a re-run); kept.
 
 ### W-067: The blocked-storage shadow getter
 
 - **Library:** relies on Chromium letting an own throwing `localStorage` getter shadow the configurable accessor; not guaranteed in WebKit or Firefox.
 - **Our code:** `DraftBackupTests.BlockStorageAccessAsync`.
 - **Fails without it:** the blocked-storage cases of `DraftBackupTests`.
-- **Upgrade check:** Chromium only; re-run on a Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** Chromium only; re-run on a Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `DraftBackupTests`, the blocked-storage cases included, pass on Chromium 159 (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name); kept.
 
 ### W-068: Tap before drag in the outline tests
 
 - **Library:** Chromium suppresses the synthetic click of a tap that directly follows a synthetic drag (back-to-back CDP touch sequences).
 - **Our code:** `MobileOutlineTests` orders the tap first.
 - **Fails without it:** `MobileOutlineTests`.
-- **Upgrade check:** re-run after a Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** re-run after a Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `MobileOutlineTests` pass on Chromium 159 (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name); the tap-first order was not reversed to probe it; kept.
 
 ### W-069: Departure modelled as navigation to `about:blank`
 
 - **Library:** Playwright's context close runs no `pagehide` handlers, so `/_blazor/disconnect` is not sent and a retained circuit keeps refusing.
 - **Our code:** the E2E `CircuitAdmissionTests` navigates the leaving page to `about:blank`.
 - **Fails without it:** E2E `CircuitAdmissionTests`.
-- **Upgrade check:** re-run after a Playwright upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** re-run after a Playwright upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** E2E `CircuitAdmissionTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name); the `about:blank` departure was not replaced by a context close to probe it; kept.
 
 ### W-070: The CSP probe reads the element, not `sample`
 
 - **Library:** Chrome fills `securitypolicyviolation.sample` only with `'report-sample'`, which the policy must not grow.
 - **Our code:** `CspViolationProbe` reads the offending element's text or attribute and captures Chrome's "Refused to ..." console lines.
 - **Fails without it:** E2E `CspTests`.
-- **Upgrade check:** re-run after a Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** re-run after a Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** E2E `CspTests` pass on Chromium 159 (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name); kept.
 
 ### W-071: Chromium tolerances and the JavaScript-disabled limits
 
 - **Library:** Chromium rounds the "0" advance to whole pixels (hence 2ch tolerances); with `JavaScriptEnabled=false` Playwright still allows locator queries and screenshots but not `EvaluateAsync`; the clipboard read follows a circuit round trip.
 - **Our code:** `ReadingMeasureTests` (tolerance), `ThemeTests` (no `EvaluateAsync` with JavaScript off), `AdminTests.ClipboardReadEqualsAsync` (waits on the outcome). Only Chromium is installed, so the Safari and WebKit CSS in this register is not exercised by the suite.
 - **Fails without it:** those classes.
-- **Upgrade check:** re-run them after a Playwright or Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright and Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** re-run them after a Playwright or Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright and Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `ReadingMeasureTests`, `ThemeTests` and `AdminTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name); the tolerances were not tightened to probe them; kept.
 
 ### W-072: The screenshot gate's Chromium flags
 
 - **Library:** pixel determinism needs `--disable-gpu`, `--disable-lcd-text`, `--disable-skia-runtime-opts` and `--disable-partial-raster`.
 - **Our code:** `dev/screenshot-gate/capture/CaptureTests.cs`.
 - **Fails without it:** none: manual check (the gate's compare step reports diffs).
-- **Upgrade check:** re-baseline on any Playwright or Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright and Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2; the gate was not run. **Re-checked on Playwright 1.65.2 / Chromium 159 (PR #144, 2026-12-05):** the gate ran on origin/main (Playwright 1.64.1, Chromium 156.0.8078.4) and on #144 (1.65.2, Chromium 159.0.8154.6); all 28 captures are pixel-identical (byte-identical files), so the flags still give deterministic output.
+- **Upgrade check:** re-baseline on any Playwright or Chromium upgrade. **Re-checked on 11.0 RC 2 (16a):** Playwright and Chromium is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2; the gate was not run. **Re-checked on Playwright 1.65.2 (#152):** the gate ran on origin/main (Playwright 1.64.1, Chromium 156.0.8078.4) and on the bump commit 01198ce (first opened as #144, merged through #152; 1.65.2, Chromium 159.0.8154.6), one capture per surface on each side, both on 2026-12-05 (the same day matters: the `post-banner` "last updated" date is the capture day, #133). All 28 captures are byte-identical, so no re-baseline is needed. Not shown: run-to-run determinism on 1.65.2 (not re-measured) and whether the flags are still required (they were not removed).
 
 ### W-073: MudBlazor picker interaction in E2E
 
@@ -708,7 +713,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** Playwright .NET's `Page.WaitForURLAsync` checks the frame's URL on the calling thread and then subscribes to the "navigated" event; the connection delivers events on another thread (inferred from the probe below and the server-side source, which emits each "navigated" event once and never replays it; the .NET client source was not read), so a navigation landing between the two steps is never seen and the wait runs to its timeout although the URL is right. A same-document navigation (Blazor's `NavigateTo` inside the circuit is a `pushState`) is one a click's completion races with. Reproduced by a probe (a page `pushState`s after 0 to 3 ms, 2000 waits): 10 timeouts with `WaitForURLAsync`, 0 with `ToHaveURLAsync`.
 - **Our code:** `AdminTests.ExpectUrlAsync` and `ExpectEditorUrlAsync`, used for Save draft, Publish now and the posts-list row actions.
 - **Fails without it:** none deterministically (a rare timeout, about 1 in 15 full runs before the change); manual check: the probe above.
-- **Upgrade check:** on a Playwright upgrade, re-run the probe against `WaitForURLAsync`; if it no longer times out, the helpers can go back to it (or stay: they are correct either way).
+- **Upgrade check:** on a Playwright upgrade, re-run the probe against `WaitForURLAsync`; if it no longer times out, the helpers can go back to it (or stay: they are correct either way). **Re-checked on Playwright 1.65.2 (#152):** still reproduces: the probe, re-created as a scratch file-based app (not committed: Chromium 159.0.8154.6, a page that `pushState`s after 0 to 3 ms, 2000 waits each, 2 s timeout), gave 19 timeouts with `WaitForURLAsync` (each with `Page.Url` already at the target) and 0 with `ToHaveURLAsync`. The helpers stay.
 
 ## Tier F: deployment and dev tooling
 
@@ -752,7 +757,7 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Library:** Chromium applies the CSP `form-action` directive to the redirect hop of a form submission: a `POST /logout/complete` answered with a 302 to the IdP's end-session endpoint is blocked under `form-action 'self'` ("Sending form data to ... violates the following Content Security Policy directive: form-action 'self'"), and the page stays where it was. The policy is not widened (brief 13b); W-047 (retired) was the earlier GET-chain way round the same check.
 - **Our code:** `SignOutInterstitial.RenderContinue` and the `POST /logout/complete` endpoint in `Program.cs`: the store entry is removed, the cookie cleared, and the redirect the OIDC handler wrote is replaced by a 200 page with `<meta http-equiv="refresh">` and a visible link to the same URL.
 - **Fails without it:** E2E `SidebarAuthLinksTests` (the Chromium sign-out round trip) and `DraftBackupTests.Logout_ClearsEveryDraftBackupKey`; unit `SignOutInterstitialTests`.
-- **Upgrade check:** a browser that stops applying `form-action` to redirects lets the endpoint go back to a 302; re-test in Chromium on every Playwright upgrade. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
+- **Upgrade check:** a browser that stops applying `form-action` to redirects lets the endpoint go back to a 302; re-test in Chromium on every Playwright upgrade. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `SidebarAuthLinksTests` and `DraftBackupTests.Logout_ClearsEveryDraftBackupKey` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Probe: with `POST /logout/complete` returning the 302 `LogoutAsync` writes, all three fail (`SidebarLogInAndLogOutLinks_CompleteAFullLoginLogoutRoundTrip`, `SignOutWithoutJavaScript_TheVisibleButtonCompletesIt`, `Logout_ClearsEveryDraftBackupKey`): the page stays on the "Signing out…" interstitial, as with the `form-action` block (the console message itself was not captured). Reverted, they pass again. Still needed.
 
 ### W-097: Kestrel reports wildcard listening addresses that `Uri` cannot parse
 
