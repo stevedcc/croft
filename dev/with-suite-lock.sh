@@ -77,7 +77,13 @@ trap remove_owner EXIT
 
 # The command runs in the background (fd 9 closed, stdin kept) so INT and TERM sent to this
 # wrapper reach it: the lock is held exactly as long as the command runs.
-CROFT_SUITE_LOCK_HELD=1 "$@" 9>&- <&0 &
+# A non-interactive bash starts a background job with SIGINT and SIGQUIT ignored, and an ignored
+# signal stays ignored across fork and exec, so the whole suite (and every process a test
+# starts) would ignore SIGINT: the forwarded INT below did nothing, and tests that send SIGINT
+# to a process they start (tswap's RunFileToken_RealSigint_RemovesFolder) timed out. A shell
+# can't reset a signal that was ignored on entry, so GNU env puts both back to their defaults
+# (coreutils 8.31 or later).
+CROFT_SUITE_LOCK_HELD=1 env --default-signal=INT,QUIT "$@" 9>&- <&0 &
 child=$!
 forward() {
     kill -s "$1" "$child" 2>/dev/null || true
