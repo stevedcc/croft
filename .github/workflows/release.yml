@@ -275,7 +275,7 @@ jobs:
         env:
           APP: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
-          EXPECTED_VERSION: ${{ github.run_attempt == 1 && format('{0}-broken', needs.version.outputs.app) || needs.version.outputs.app }}
+          EXPECTED_VERSION: ${{ needs.version.outputs.app }}
         run: |
           IFS=$'\t' read -r image version digest < "digest/$APP.tsv"
           ref="$image@$digest"
