@@ -275,7 +275,7 @@ jobs:
         env:
           APP: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
-          EXPECTED_VERSION: ${{ needs.version.outputs.app }}
+          EXPECTED_VERSION: ${{ needs.version.outputs.app }}-broken
         run: |
           IFS=$'\t' read -r image version digest < "digest/$APP.tsv"
           ref="$image@$digest"
@@ -550,7 +550,7 @@ jobs:
   base:
     name: Move the released branch
     if: ${{ !startsWith(github.ref, 'refs/tags/v') || !contains(github.ref_name, '-') }}
-    needs: [tag]
+    needs: [image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
