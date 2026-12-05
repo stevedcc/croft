@@ -441,7 +441,7 @@ jobs:
               [[ "$t" == "$image:"* ]] || { echo "::error::'$t' is not a tag of $image"; exit 1; }
             done
             # --dry-run prints the bytes it would push plus one newline (fmt.Printf("%s\n", dt)): drop it.
-            docker buildx imagetools create --dry-run --annotation 'index:org.croft.break=1' --tag "$own" "$image@$digest" > dry.json \
+            docker buildx imagetools create --dry-run --tag "$own" "$image@$digest" > dry.json \
               || { echo "::error::imagetools create --dry-run failed for $image@$digest"; exit 1; }
             would_be="sha256:$(head -c -1 dry.json | sha256sum | cut -d' ' -f1)"
             [[ "$would_be" == "$digest" ]] || { echo "::error::imagetools would publish $would_be for $image, not the tested $digest"; exit 1; }
@@ -454,7 +454,7 @@ jobs:
             mapfile -t tags < "digest/$app.tags"
             own="$image:$version"
             args=(); for t in "${tags[@]}"; do args+=(--tag "$t"); done
-            docker buildx imagetools create --annotation 'index:org.croft.break=1' "${args[@]}" "$image@$digest"
+            docker buildx imagetools create "${args[@]}" "$image@$digest"
             for t in "${tags[@]}"; do
               got=$(digest_of "$t") || { echo "::error::$t does not exist or could not be read"; exit 1; }
               echo "$t -> $got"
