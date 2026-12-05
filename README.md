@@ -388,6 +388,14 @@ one may be skipped, and its changes ship in the next tag). Running `auto-release
 (inputs `sha`, the full commit SHA, and `dry_run`, which must stay `true`) prints the decision
 and the tag it would create, and tags nothing.
 
+**Auto-release refuses a commit without the release gate.** A release runs the tagged commit's own
+`release.yml`, and one from before the gate tags the images before their smoke tests. So before
+anything else, auto-release checks the judged commit with `.github/scripts/release-gate.sh` (taken
+from the workflow's own commit, since the judged one may predate it); a commit without the gate
+gets "predates the release gate: no release", and its changes ship with the next release of a
+gated commit. The check guards only what auto-release does: hand tags, dispatches and re-runs
+follow the ungated-commit rule below.
+
 To hold a dependency release back: close (or don't merge) the Renovate PR; Renovate automerges
 only patch, digest and pin updates (and dev-only compose image minors) once `ci` is green. To
 stop new releases reaching the cluster whatever is tagged, suspend the site's Flux image update

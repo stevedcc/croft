@@ -39,6 +39,10 @@
 # - `tag` runs `imagetools create --dry-run` first, so a buildx that would rewrite the index
 #   fails before any tag exists, instead of tagging bytes that were never tested.
 # README "Releases" has the rules for red releases and re-runs.
+#
+# The marker below says this file carries the gate; .github/scripts/release-gate.sh checks for it
+# (and the gate's structure) before auto-release.yml releases a commit.
+# croft-release-gate: 1
 name: Release
 
 on:
