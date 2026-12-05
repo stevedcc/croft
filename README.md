@@ -554,7 +554,21 @@ annotation or in the database log):
 | `blog-api-secrets` | `Analytics__HashKey`, `Analytics__IngestKey`, and optionally `Social__Mastodon__AccessToken`, `Social__Bluesky__AppPassword` | API |
 
 Generate the analytics ingest key once and use the same value in both analytics secrets: the Web
-app sends it with every page-view beacon and the API only counts beacons that carry it.
+app sends it with every page view it forwards and the API only counts page views that carry it.
+
+**Page views.** A view is counted on the server when a post page is served, also when the page comes
+from the Web pod's output cache, with no script and no cookie. Not counted: any user agent that is not
+browser-shaped, or that contains one of the deny tokens (`bot`, `crawl`, `spider`, `compatible;`,
+`headless`, `lighthouse`, `preview`), so no bots or link previews that name themselves in the user
+agent; prefetches and prerenders the browser marks as such (`Sec-Purpose`, `Purpose`, `X-Purpose`,
+`X-Moz`); signed-in staff (Admin or Editor). Add tokens of your own with
+`Croft__Web__PageViews__ExcludedAgentTokens__0`, `__1`, ... (they add to the built-in ones). The API
+counts a reader once per post per UTC day (a reload just after midnight is not a second view). The
+Web app reports `croft.web.page_views.forwarded` (`outcome` = `sent`, `failed` or `dropped`) and
+`croft.web.page_views.skipped` (`reason` = `staff`, `prefetch` or `user_agent`). Counting per reader
+needs the ingress to pass the real client address (a layer-4 balancer speaking PROXY protocol to
+Traefik, see "Client addresses" in [`k8s/README.md`](k8s/README.md#client-addresses)); otherwise
+every reader arrives with one address and a post counts one view a day.
 
 ### Social replies
 
@@ -621,8 +635,27 @@ advice):
 > to the original, which it fetches from the platform. The legal basis is our legitimate interest in showing the
 > discussion of our articles in one place (Art. 6(1)(f) GDPR). Replies are kept until they are deleted at the
 > source (the copy here disappears with the next update, within a few minutes to a day) or hidden at your request.
-> Nothing is stored about readers who only read. To have a reply or an account removed from this site, write to
+> For the replies, nothing is stored about readers who only read. To have a reply or an account removed from this site, write to
 > the contact address in the Impressum; replies you delete on Mastodon or Bluesky vanish here by themselves.
+
+**Suggested text for page views**, for the same page (again Croft supplies the text and the owner edits the
+page; this is not legal advice; 90 days is the default retention, `Croft__Analytics__RetentionDays`):
+
+> **Page views.** When you open a post on this site, including moving to it from another page of the site,
+> the server counts the view. No cookie and no script are used. Prefetches and prerenders that your browser
+> marks as such are not counted. For each view the site stores a keyed hash of the IP address the server saw;
+> the address itself is not stored in readable form, and the hash changes every day: on one day the same
+> pseudonym appears for every post you view, but rows cannot be linked across days by the hash. It also
+> stores your browser's user-agent string, the page that linked here if your browser sends it (for a page of
+> this site, only its address without the query or fragment), and the time. These rows are used only for
+> per-post view counts, never shared, and deleted after 90 days; the per-post totals are kept. The legal basis
+> is our legitimate interest in knowing which articles are read (Art. 6(1)(f) GDPR). You can object
+> (Art. 21 GDPR) through the contact address in the Impressum. The site cannot recognise you, so it can find
+> and delete past rows only if you tell it the IP address and the days you used (the hash can be recomputed
+> from those); it cannot stop future views from being counted without storing who you are. The site does not
+> act on Do Not Track or Global Privacy Control: it neither sells nor shares data, and the count is
+> first-party and per post. Since the count needs no script, it also covers readers who block scripts or
+> trackers.
 
 #### Announcing on publish
 

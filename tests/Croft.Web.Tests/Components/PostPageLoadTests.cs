@@ -47,11 +47,6 @@ public class PostPageLoadTests : BlogBunitContext
 
         // Assert: the content renders
         cut.Markup.Should().Contain("Test Post Title", "the post's title should render");
-
-        // Brief 09f item 4: the post's id rides on the layout, for the page-view beacon that
-        // static-glue.js sends (the page has no circuit to send it from).
-        cut.Find(".post-layout").GetAttribute("data-post-id").Should().Be(post.Id.ToString(),
-            "static-glue.js reads the post id from data-post-id");
     }
 
     [Fact]

@@ -387,19 +387,25 @@ public class CspTests : WebTest
         await Expect(Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Add feedback" }))
             .ToBeVisibleAsync();
 
-        // The chart only renders once the post has a view, so the public page is visited first and
-        // the beacon's response is awaited — the chart page then measures with the chart up.
-        await probe.StepAsync($"post page visit for a charted view ({theme})");
-        var beacon = Page.WaitForResponseAsync(r =>
-            r.Url.EndsWith("/api/analytics/pageview") && r.Request.Method == "POST");
-        await Page.GotoAsync($"{BaseUrl}/post/{_bannerSlug}");
-        await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-        await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = BannerTitle, Level = 1 }))
-            .ToBeVisibleAsync();
-        await beacon;
+        // The chart only renders once a post has a view, so a post of this measurement's own is
+        // published and viewed by a reader first, and its count is waited for: the chart page then
+        // measures with the chart up. Its own post, because every E2E browser is 127.0.0.1 and the
+        // API counts one view per reader per post per day, so the shared banner post could only
+        // ever gain its first view. The probe is bound to Page, so the reader's visit in its own
+        // context is not measured (the post page is measured at the "post with banner" steps).
+        await probe.StepAsync($"chart fixture viewed by a reader (not measured) ({theme})");
+        var chartPostId = await PublishPostAsync($"Chart fixture {RunId} {scheme}", $"Chart fixture body {RunId}.", withBanner: false);
+        var chartPostSlug = await SlugForPostAsync(chartPostId);
+        await using (var reader = await NewReaderContextAsync())
+        {
+            var readerPage = await reader.NewPageAsync();
+            await readerPage.GotoAsync($"{BaseUrl}/post/{chartPostSlug}");
+        }
+
+        await AssertTotalViewsEventuallyAsync(chartPostId, 1);
 
         await probe.StepAsync($"analytics chart page ({theme})");
-        await Page.GotoAsync($"{BaseUrl}/admin/posts/{_bannerId}/analytics");
+        await Page.GotoAsync($"{BaseUrl}/admin/posts/{chartPostId}/analytics");
         await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
         await Expect(Page.Locator(".analytics__total")).ToContainTextAsync("Total views:");
         await Expect(Page.Locator(".views-chart, .views-chart__empty").First).ToBeAttachedAsync();

@@ -26,6 +26,34 @@ public static class WebMetrics
         unit: "{session}",
         description: "Login sessions that ended, by reason.");
 
+    private static readonly Counter<long> PageViewsForwarded = Meter.CreateCounter<long>(
+        "croft.web.page_views.forwarded",
+        unit: "{view}",
+        description: "Counted page views handed to the API, by outcome (sent, failed, dropped).");
+
+    private static readonly Counter<long> PageViewsSkipped = Meter.CreateCounter<long>(
+        "croft.web.page_views.skipped",
+        unit: "{view}",
+        description: "Post pages served that were not counted as views, by reason (staff, prefetch, user_agent).");
+
+    /// <summary>The API accepted a forwarded page view.</summary>
+    public static void PageViewSent() => PageViewsForwarded.Add(1, Outcome("sent"));
+
+    /// <summary>The API answered a forwarded page view with an error, or could not be reached.</summary>
+    public static void PageViewForwardFailed() => PageViewsForwarded.Add(1, Outcome("failed"));
+
+    /// <summary>A counted page view found the forwarding queue full and was dropped.</summary>
+    public static void PageViewDropped() => PageViewsForwarded.Add(1, Outcome("dropped"));
+
+    /// <summary>A post page served to signed-in staff (Admin or Editor).</summary>
+    public static void PageViewSkippedStaff() => PageViewsSkipped.Add(1, Reason("staff"));
+
+    /// <summary>A post page the browser marked as a prefetch or prerender.</summary>
+    public static void PageViewSkippedPrefetch() => PageViewsSkipped.Add(1, Reason("prefetch"));
+
+    /// <summary>A post page served to a user agent that is not a reader's browser.</summary>
+    public static void PageViewSkippedUserAgent() => PageViewsSkipped.Add(1, Reason("user_agent"));
+
     /// <summary>A reported CSP violation under its effective directive — the blocked URI and the
     /// document path can carry reader data and are never attributes.</summary>
     public static void CspViolationReported(string directive)
@@ -84,4 +112,6 @@ public static class WebMetrics
     }
 
     private static KeyValuePair<string, object?> Outcome(string value) => new("outcome", value);
+
+    private static KeyValuePair<string, object?> Reason(string value) => new("reason", value);
 }

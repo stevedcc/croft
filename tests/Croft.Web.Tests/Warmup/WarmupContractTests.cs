@@ -128,7 +128,7 @@ public sealed class WarmupTestHost(IDisposable factory, HttpClient client, IServ
     }
 }
 
-public sealed record CapturedLog(LogLevel Level, string Category, string Message);
+public sealed record CapturedLog(LogLevel Level, string Category, string Message, string? EventName = null);
 
 public sealed class WarmupLogCapture : ILoggerProvider
 {
@@ -150,7 +150,7 @@ public sealed class WarmupLogCapture : ILoggerProvider
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) =>
-            owner.Entries.Enqueue(new CapturedLog(logLevel, category, formatter(state, exception)));
+            owner.Entries.Enqueue(new CapturedLog(logLevel, category, formatter(state, exception), eventId.Name));
     }
 }
 

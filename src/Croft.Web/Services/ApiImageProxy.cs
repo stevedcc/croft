@@ -28,7 +28,7 @@ internal static class ApiImageProxy
         }
 
         // The API's per-client limit counts the visitor, not this pod: it honours X-Visitor-IP only
-        // beside the ingest key (the same pairing the page-view beacon uses).
+        // beside the ingest key (the same pairing the page-view forward uses).
         ForwardVisitor(request, context, configuration);
 
         // Disposed when the copy ends or fails (a reader aborted by the minimum data rate), so a
@@ -67,9 +67,13 @@ internal static class ApiImageProxy
     }
 
     /// <summary>The visitor's address and the ingest key that makes the API believe it.</summary>
-    public static void ForwardVisitor(HttpRequestMessage request, HttpContext context, IConfiguration configuration)
+    public static void ForwardVisitor(HttpRequestMessage request, HttpContext context, IConfiguration configuration) =>
+        ForwardVisitor(request, context.Connection.RemoteIpAddress?.ToString(), configuration);
+
+    /// <summary>The visitor's address, captured earlier, and the ingest key that makes the API believe it.
+    /// No address: the API falls back to its socket peer (the Web pod).</summary>
+    public static void ForwardVisitor(HttpRequestMessage request, string? visitorIp, IConfiguration configuration)
     {
-        var visitorIp = context.Connection.RemoteIpAddress?.ToString();
         if (!string.IsNullOrEmpty(visitorIp))
         {
             request.Headers.Add("X-Visitor-IP", visitorIp);
