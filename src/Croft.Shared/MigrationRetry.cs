@@ -42,9 +42,11 @@ public static partial class MigrationRetry
     /// <summary>
     /// True when the failure, or anything in its inner-exception chain, is one Npgsql classifies
     /// as transient (a refused or dropped connection, a server that is starting up or shutting
-    /// down), or a socket or timeout failure. EF's default execution strategy wraps those in an
-    /// <see cref="InvalidOperationException"/> ("likely due to a transient failure"), so the
-    /// chain is walked, not just the outer exception.
+    /// down), or a socket or timeout failure. EF Core 11 (EFCore.PG 11) throws a refused
+    /// connection unwrapped, as the <see cref="NpgsqlException"/> with a
+    /// <see cref="SocketException"/> inside; the chain is walked, not just the outer exception,
+    /// because the EF Core 10 / EFCore.PG 10 default execution strategy wrapped it in an
+    /// <see cref="InvalidOperationException"/> ("likely due to a transient failure").
     /// </summary>
     public static bool IsTransient(Exception exception)
     {

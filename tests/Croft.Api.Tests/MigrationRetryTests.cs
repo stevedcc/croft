@@ -1,7 +1,10 @@
+using System.Net;
 using System.Net.Sockets;
+using Croft.Api.Data;
 using Croft.Api.Tests.Fixtures;
 using Croft.Shared;
 using AwesomeAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -21,7 +24,8 @@ public class MigrationRetryTests
     private static NpgsqlException Refused() =>
         new("Failed to connect", new SocketException((int)SocketError.ConnectionRefused));
 
-    // The shape production logged: the default execution strategy wraps the transient failure.
+    // The EF Core 10 / EFCore.PG 10 shape production logged: that provider's default execution
+    // strategy wrapped the transient failure.
     private static InvalidOperationException Wrapped() =>
         new("An exception has been raised that is likely due to a transient failure.", Refused());
 
@@ -120,6 +124,27 @@ public class MigrationRetryTests
         MigrationRetry.IsTransient(new PostgresException("", "ERROR", "ERROR", "42701", "column already exists"))
             .Should().BeFalse("a migration that fails is not retried");
         MigrationRetry.IsTransient(new InvalidOperationException("boom")).Should().BeFalse();
+    }
+
+    // The shape EF Core 11 / EFCore.PG 11 really report for a refused connection: no wrapping
+    // execution strategy any more, so MigrateAsync throws what Npgsql throws.
+    [Fact]
+    public async Task ARefusedConnection_AsEfCore11ReportsIt_IsTransient()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        await using var db = new BlogDbContext(new DbContextOptionsBuilder<BlogDbContext>()
+            .UseNpgsql($"Host=127.0.0.1;Port={port};Database=x;Username=x;Password=x;Timeout=5")
+            .Options);
+
+        var exception = await Record.ExceptionAsync(() => db.Database.MigrateAsync());
+
+        exception.Should().BeOfType<NpgsqlException>();
+        exception!.InnerException.Should().BeOfType<SocketException>();
+        MigrationRetry.IsTransient(exception).Should().BeTrue();
     }
 
     [Fact]
