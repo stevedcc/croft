@@ -38,13 +38,18 @@ round on d6078a8, and no commit carries it.
     the code, and the code review audits the real bash;
   - the owner procedure's sub-shell handling is fixed (MiMo r10 I3);
   - the minors.
-- This commit, "round 12 (GLM r11 + MiMo r11)":
+- a608c1d "round 12 (GLM r11 + MiMo r11)":
   - `newest_with_images` stops on any half-imaged tag;
   - the both-contexts rule covers every helper;
   - the stub is specified as a table from gh's real behaviour;
   - an empty `ci` listing is refused;
-  - no helper is used inside `$( )` in the procedure;
+  - a helper's output is captured only by a plain assignment on its own line (`V=$(helper)`),
+    never inside a larger command;
   - pause, resume and clean-up are defined;
+  - the minors.
+- This commit, "round 13 (GLM r12 + MiMo r12)":
+  - `wait_quiet`'s waits are asserted;
+  - the stub's `null` rule is stated as gh's;
   - the minors.
 
 **Main since 52f90e0** (verified at cb26bbf, 2026-12-05): about 25 commits over about 80 files:
@@ -899,6 +904,10 @@ twice hidden a "succeeds without checking" bug from careful reading (GLM r8 I1, 
   - It sets no shell options.
   - It defines `STATE` as `<absolute git dir of the current clone>/croft-cutover`, and `REPO`
     as `stevedcc/croft`.
+  - Sourced outside a git clone, it returns 2 before defining anything. `STATE` must never be a
+    path such as `/croft-cutover`, which `cutover_done` would delete (GLM r12 M13).
+  - The owner host is Linux or macOS (bash 4.4 or later). The procedure and the test are POSIX-only
+    (GLM r12 checklist 3).
 - **G2. The rule:** **no helper returns 0 unless it performed its check and the check passed.**
   Any error is non-zero:
   - a failed command;
@@ -917,10 +926,13 @@ twice hidden a "succeeds without checking" bug from careful reading (GLM r8 I1, 
   - messages go to stderr;
   - stdout carries only the documented output;
   - every write to GitHub, `$STATE` or a tag is preceded by its checks and followed by a read-back;
-  - on any non-zero return, stdout is empty (MiMo r11 F6);
+  - on any non-zero return, stdout is empty (MiMo r11 F6). So the "Output" column is stdout only
+    on success; reasons, prompts and progress always go to stderr (MiMo r12 M1, GLM r12 M1);
   - temporary files live inside `$STATE` and go with `cutover_done` (GLM r11 nit).
-- **G5. `.gitattributes`** gains `*.sh text eol=lf`, so that a Windows clone with `core.autocrlf`
-  can't break the scripts with CRLF (MiMo r11 F8). Commit it in item 5.
+- **G5. `.gitattributes`** is created (it exists on neither main nor the branch) with
+  `*.sh text eol=lf`, so that a Windows clone with `core.autocrlf` can't break the scripts with CRLF
+  (MiMo r11 F8). It is an item 5 deliverable, committed in item 5.
+  - No renormalisation is needed: every tracked `.sh` blob is already LF (GLM r12 M7).
 
 ### 5b. The contracts
 
@@ -933,20 +945,20 @@ nothing.
 | `latest_tag` | the first of `stable_tags` | the tag | 0; 1 if there is no stable tag; 2 on error |
 | `tag_commit TAG` | requires a stable-tag argument; the peeled `^{}` commit for an annotated tag, else the tag's own | 40-hex commit | 0; 1 if the tag is not on origin; 2 on error or a bad argument |
 | `released_at` | `ls-remote origin refs/heads/released` | 40-hex commit, or nothing when the branch is absent | 0; 2 on error, or when a non-empty listing doesn't parse to 40 hex (GLM r10 M11) |
-| `note KEY VALUE` / `noted KEY` | `KEY` must be `T` or `L` in both (MiMo r10 M6), `VALUE` a stable tag; `note` writes atomically (temporary file, then rename) | `noted` prints the value | 0; 2 on a bad argument, a missing file ("do step 2.3 first, in this clone"), or an invalid content |
+| `note KEY VALUE` / `noted KEY` | `KEY` must be `T` or `L` in both (MiMo r10 M6), `VALUE` a stable tag; `note` writes atomically (temporary file, then rename) | `noted` prints the value | 0; 2 on a bad argument, a failed write or read-back, a missing file ("do step 2.3 first, in this clone"), or an invalid content |
 | `has_images TAG` | lists **every page** of the GHCR versions of `croft-api` and of `croft-web`; a version counts only if its `tags` contains `X.Y.Z`; `tags` being `null` or `[]` means absent | — | 0 if both images exist; 1 if neither; **3** if exactly one; 2 if the API fails or on a bad argument |
 | `newest_with_images` | walks the 10 newest `stable_tags`, newest first, calling `has_images` on each until it finds one with both images | the first tag with both images; each newer image-less tag is reported on stderr as unreleased | 0; 1 if none within the 10; **3, propagated, as soon as any tag it walks has exactly one image**, i.e. any half-imaged tag newer than the first fully-imaged one, wherever it sits (GLM r11 I1); 2 on error |
 | `fix_T` | requires both workflows `disabled_manually` (it belongs to step 2.3); `T` from `newest_with_images`, `L` from `latest_tag`; writes both with `note` and reads them back | `T=… L=…` | 0; propagates 1, 2 and 3; 1 if a workflow is not disabled |
-| `sync_released` | requires both workflows `disabled_manually` (the check-then-write window is safe only during the freeze, MiMo r10 M7); requires `newest_with_images` to equal `noted T` (else 1); `C` = `tag_commit T`. `released` absent: create it at `C`. At `C`: nothing to do. Behind `C` (compare says `ahead`): fast-forward with `force=false`. Anything else: 1, no write. Then requires `released_at` to equal `C` (else 2) | `released at C = T` | 0; 1 refused; 2 on error or a read-back mismatch |
+| `sync_released` | requires both workflows `disabled_manually` (the check-then-write window is safe only during the freeze, MiMo r10 M7); requires `noted T` (a failure is 2) and `newest_with_images` to equal it (a different tag is 1; its 2 or 3 is passed through), with no write in any of these cases; `C` = `tag_commit T`. `released` absent: create it at `C`. At `C`: nothing to do. Behind `C` (compare says `ahead`): fast-forward with `force=false`. Anything else: 1, no write. Then requires `released_at` to equal `C` (else 2) | `released at C = T` | 0; 1 refused; 2 on error or a read-back mismatch |
 | `new_tag` | compares `latest_tag` with `noted L` | the newer tag, or nothing | 0; 2 on error, including `latest_tag` returning 1 (no stable tag means it could not compare; MiMo r11 F6) |
 | `expected_flux_revision` | `noted L` and `tag_commit L` (GLM r10 M5) | `<L>@sha1:<commit>` | 0; 2 on any error, with nothing on stdout |
-| `gated REF` | fetches `origin main` and tags; requires `origin/main:.github/scripts/release-gate.sh` to exist, be non-empty and contain the literal `# croft-release-gate: 1`; runs it on `REF` | the script's reason line | the script's 0, 1 or 2; any other code becomes 2; a failed requirement is 2 |
+| `gated REF` | fetches `origin main` and tags; requires `origin/main:.github/scripts/release-gate.sh` to exist, be non-empty and contain the literal `# croft-release-gate: 1`; writes it to a temporary copy, **rewritten on every call** (never reused, GLM r12 M6), and runs that on `REF` | nothing on stdout; the script's reason line goes to stderr | the script's 0, 1 or 2; any other code becomes 2; a failed requirement is 2 |
 | `workflow_state FILE` | `gh api repos/$REPO/actions/workflows/FILE`; requires `.path` to be `.github/workflows/FILE` | the state | 0; 2 on error or a path mismatch |
 | `assert_workflow_state FILE STATE` | `STATE` is `active` or `disabled_manually` | — | 0 if equal; 1 if not; 2 on error (MiMo r10 I2, GLM r10 M2/M10) |
-| `quiet` | for `auto-release.yml`, then `release.yml`: `workflow_state` must succeed; `gh run list --workflow FILE --limit 100 --json status,databaseId` must succeed **and list at least one run**, because both workflows have history and an empty list means the selection matched nothing (the vacuous-pass family). Unfinished means `status != completed`. State two things in a comment: the assumption that an unfinished run is among a workflow's 100 newest (MiMo r10 M2), and why auto-release is listed first and `wait_quiet` needs two passes (auto-release waits up to 60 s for its dispatched run to be listed before it finishes; GLM r11 Minor 5) | the unfinished runs, on stderr | 0 if none; 1 if some; 2 if any check fails |
+| `quiet` | for `auto-release.yml`, then `release.yml`: `workflow_state` must succeed; `gh run list -R stevedcc/croft --workflow FILE --limit 100 --json status,databaseId` must succeed **and list at least one run**, because both workflows have history and an empty list means the selection matched nothing (the vacuous-pass family). Unfinished means `status != completed`. State two things in a comment: the assumption that an unfinished run is among a workflow's 100 newest (MiMo r10 M2), and why auto-release is listed first and `wait_quiet` needs two passes (auto-release waits up to 60 s for its dispatched run to be listed before it finishes; GLM r11 Minor 5) | the unfinished runs, on stderr | 0 if none; 1 if some; 2 if any check fails |
 | `wait_quiet` | `quiet` until it returns 0 twice in a row at least 120 s apart; after a 1, wait 30 s and start again | — | 0; 2 as soon as `quiet` returns 2 |
-| `preflight` | read-only. It prints `gh --version` (GLM r10 M7) and requires: `sort -V` orders `v0.10.0` after `v0.9.0`; `origin` is exactly `git@github.com:stevedcc/croft(.git)` or `https://github.com/stevedcc/croft(.git)`, anchored at both ends (GLM r10 M4); `gh auth status`; `.permissions.admin` true on the repository (rulesets and workflow toggles need it, GLM r10 M13); both workflows `active`; `quiet` is 0; `newest_with_images` is 0 | the `T` the cut-over would pick | 0 only if all pass. Otherwise the first failing requirement's code: **1** when a condition was checked and is false (wrong origin, `sort -V` misorders, `gh auth status` says not logged in, not admin, a workflow not `active`), **2** when a check could not run (a command failed, output unparsable), and a helper's own 1, 2 or 3 passed through (`quiet`, `newest_with_images`; MiMo r11 F6) |
-| `tag_next_patch` | fetches main and tags; pins `H` = `origin/main^{commit}`; `N` = `latest_tag`; an empty `N..H` means nothing to do. Then it requires, in order: **a `ci` run exists** for `H` (push event, branch main): an empty listing is 2, "no `ci` run for H, could not check" (GLM r11 I4, MiMo r11 F3); `H`'s newest such run completed with `success` (else 1; the README's hand-tag rule, GLM r10 M6); `gated H` is 0, passing a 1 or 2 through as is (GLM r10 M3); `v` = `N` with the patch number plus one; **`v` exists nowhere**: not on origin (else 1, "taken, run again") and not locally (else 2, "leftover local tag: delete it", MiMo r10 M4, GLM r11 Minor 7); the answer `y` at a prompt (else 1). Then it creates `v` on `H`, pushes it to `origin`, and reads back that origin's `v` points at `H` (else 2). If the push fails, it deletes the local tag | messages; `tagged v on H` | 0 when tagged or nothing to do; 1 refused; 2 on error |
+| `preflight` | read-only. It prints `gh --version` to stderr (GLM r10 M7; a failure of it is 2) and requires: `sort -V` orders `v0.10.0` after `v0.9.0`; `origin` is exactly `git@github.com:stevedcc/croft(.git)` or `https://github.com/stevedcc/croft(.git)`, anchored at both ends (GLM r10 M4); `gh auth status`; `.permissions.admin` true on the repository (rulesets and workflow toggles need it, GLM r10 M13); both workflows `active`; `quiet` is 0; `newest_with_images` is 0 | the `T` the cut-over would pick | 0 only if all pass. Otherwise the first failing requirement's code: **1** when a condition was checked and is false (wrong origin, `sort -V` misorders, `gh auth status` says not logged in, not admin, a workflow not `active`), **2** when a check could not run (a command failed, output unparsable), and a helper's own 1, 2 or 3 passed through (`quiet`, `newest_with_images`; MiMo r11 F6) |
+| `tag_next_patch` | fetches main and tags; pins `H` = `origin/main^{commit}`; `N` = `latest_tag`; an empty `N..H` means nothing to do. Then it requires, in order: **a `ci` run exists** for `H` (push event, branch main): an empty listing is 2, "no `ci` run for H, could not check" (GLM r11 I4, MiMo r11 F3); `H`'s newest such run (the listing is newest first; GLM r12 M5) completed with `success` (an unfinished or failed run is 1; the README's hand-tag rule, GLM r10 M6); `gated H` is 0, passing a 1 or 2 through as is (GLM r10 M3); `v` = `N` with the patch number plus one; **`v` exists nowhere**: not on origin (else 1, "taken, run again") and not locally (else 2, "leftover local tag: delete it", MiMo r10 M4, GLM r11 Minor 7); the answer `y` at a prompt (else 1). Then it creates `v` on `H`, pushes it to `origin`, and reads back that origin's `v` points at `H` (else 2). If the push fails, it deletes the local tag and returns 1 when origin now has `v` (taken meanwhile) and 2 for any other push failure (GLM r12 M10). No stable tag at all (`latest_tag` 1) is 2 | `tagged v on H`; the prompt and messages on stderr | 0 when tagged or nothing to do; 1 refused; 2 on error |
 | `cutover_done` | removes `$STATE` | — | 0; 2 on failure |
 
 ### 5c. The test, `.github/scripts/cutover-helpers-test.sh`
@@ -987,16 +999,20 @@ nothing.
 | `gh api repos/stevedcc/croft/compare/<a>...<b> --jq .status` | the status computed from the bare repository with `git merge-base` (`identical`, `ahead`, `behind`, `diverged`) |
 | `gh api -X POST repos/stevedcc/croft/git/refs -f ref=refs/heads/released -f sha=<c>` | `git update-ref` in the bare origin; exit 1 (HTTP 422) if the ref exists |
 | `gh api -X PATCH repos/stevedcc/croft/git/refs/heads/released -f sha=<c> -F force=false` | `git update-ref` with the old value; exit 1 (HTTP 422) unless `<c>` descends from the old commit |
-| any call, when the case marks it failing | exit 1, error on stderr, nothing on stdout |
+| any call, when the case marks it failing | exit 1, error on stderr, nothing on stdout; for a `--paginate` call failing on page *n*, the pages before it are printed first, as gh does (GLM r12 M9). That is harmless for `has_images`, because it treats any failure as 2 whatever was printed |
 
-- **`--jq`** is applied with the real `jq` in raw mode, as gh does: a `null` result prints an empty
-  line.
+- **`--jq`** is applied with the real `jq -r`. Then a line that is exactly `null` becomes an empty
+  line, as gh does (go-gh `pkg/jq/jq.go`, `jsonScalarToString` maps `nil` to `""`; GLM r12 I2,
+  MiMo r12 M2).
+  - A helper that reads a field which may be missing (`workflow_state`'s `.state`, `preflight`'s
+    `.permissions.admin`) must treat an empty line as unparsable (2).
+  - A required case serves each with the field missing.
 - **Every call is logged with its exact arguments.** Writes are asserted by those arguments.
 - **What no offline stub can prove, as a residual:** that GitHub's API paths are what the table
   says, and gh's gojq versus jq. Every contract maps any gh failure to 2, so neither can turn a
   failure into a success.
-- **The live check** that a disabled workflow still lists by file is `quiet`'s non-empty
-  requirement at step 2.3.2 (GLM r11 Minor 7).
+- **The live check** that a disabled workflow still lists by file is stated at step 2.3.2
+  (GLM r12 M12).
 
 **Other stubs:**
 - `sleep` records its argument and returns at once.
@@ -1011,6 +1027,9 @@ non-zero return.
 - Run **every case of every helper** in two contexts: bare in a
   `set -euo pipefail; shopt -s inherit_errexit` sub-shell, and inside `if` (GLM r11 I2).
 - Also run `gated`'s and `tag_next_patch`'s cases under `||`, the way steps 6 and 7 call them.
+- **Each context starts from a fresh fixture and an empty stub log** (GLM r12 M2). Otherwise a
+  stateful case such as `sync_released` "create" or `cutover_done` passes on the first context's
+  residue.
 - **`stable_tags` / `latest_tag`:** no tags (1); only a pre-release (1); `v0.10.0` beats `v0.9.0`;
   `ls-remote` fails (2).
 - **`tag_commit`:**
@@ -1018,7 +1037,8 @@ non-zero return.
   - a bad argument (2), and a missing argument (2, with a message, not `set -u`).
 - **`released_at`:** absent (empty, 0); present (the printed commit equals the branch head);
   `ls-remote` fails (2); a malformed line (2).
-- **`note` / `noted`:** a round trip; a bad key (2); a bad value (2); a write that fails (a
+- **`note` / `noted`:** a round trip; a bad key (2); a bad value (2); an invalid content in the file
+  (2); a write that fails (a
   read-only `$STATE`: 2); a missing file (2, with the
   message).
 - **`has_images`:**
@@ -1034,11 +1054,12 @@ non-zero return.
   - a half-imaged tag **behind** an image-less one: `v0.8.3` none, `v0.8.2` one image, `v0.8.1`
     both, which must give 3, not `v0.8.1` (GLM r11 I1);
   - none within the 10 newest (1), with an image-bearing 11th tag that must not be picked;
-  - an error (2).
+  - an error (2), from `stable_tags` failing and from `has_images` failing (GLM r12 M3).
 - **`fix_T`:**
   - writes and reads back `T` and `L`, with `L` newer than `T`;
   - a workflow still `active` (1);
-  - propagates 1, 2 and 3, including the case above (MiMo r11 F6).
+  - propagates 1, 2 and 3. The 3 comes from the case `v0.8.3` none / `v0.8.2` one image / `v0.8.1`
+    both (MiMo r12 M3).
 - **`sync_released`**, after each case asserting the bare origin's `released` and the stub log:
   - create;
   - identical (no write call);
@@ -1046,6 +1067,9 @@ non-zero return.
   - `behind` and `diverged` (1, no write);
   - a newer tag gained images (1, no write);
   - a workflow not disabled (1, no write);
+  - no noted `T` (2, no write);
+  - `newest_with_images` failing inside it (2, no write), and a newer half-imaged tag (3, no
+    write) (GLM r12 M3, MiMo r12 M4);
   - compare, POST and PATCH failures (2);
   - **a read-back mismatch**: a stub hook moves the ref after an accepted PATCH (2).
 - **`new_tag`:** none; a newer tag; no stable tag at all (2).
@@ -1072,7 +1096,9 @@ non-zero return.
 - **`wait_quiet`:**
   - 0/0;
   - 1/1/0/0;
-  - 0/1/0/0 (all end 0, with the sleeps recorded);
+  - 0/1/0/0 (all end 0);
+  - **in each, the recorded sleeps are asserted** (GLM r12 I1): at least 120 between two 0
+    passes, and 30 after each 1. A `sleep 10` must fail the test;
   - 2 at either position (2).
 - **`preflight`:** all pass (0, prints `T`), and each requirement failing alone, with the code its
   contract gives (1 for a false condition, a helper's code passed through):
@@ -1082,27 +1108,39 @@ non-zero return.
   - not admin;
   - a workflow disabled;
   - busy;
-  - no images.
+  - no images;
+  - a half-imaged tag (3, passed through);
+  - `quiet` erroring (2, passed through);
+  - `gh --version` failing (2);
+  - `.permissions.admin` missing (2: the empty line is unparsable) (GLM r12 M3, MiMo r12 M4).
 - **`tag_next_patch`:**
   - nothing to tag (0, no tag);
   - its fetch fails (2);
+  - no stable tag at all (2);
+  - `ci` unfinished (1, no tag) (GLM r12 M3);
   - **no `ci` run listed for `H`** (`[]`: 2, no tag; GLM r11 I4, MiMo r11 F3);
   - `ci` not green (1);
   - not gated (1), and `gated` erroring (2);
   - answered `n` (1, no tag);
   - `v` already on origin (1);
   - a leftover local tag (2);
-  - the push refused (1, the local tag removed);
+  - the push refused because origin got `v` meanwhile (1, the local tag removed);
+  - the push failing otherwise (2, the local tag removed);
+  - the read-back mismatch: a stub hook moves origin's `v` after the push (2) (MiMo r12 M4);
   - **success**: with `N = v0.8.1`, `v0.8.2` exists on the bare origin and points at `H`
     (MiMo r10 I4).
-- **`cutover_done`:** removes `$STATE` (0).
+- **`cutover_done`:** removes `$STATE` (0); a removal that fails (2). Sourcing outside a clone
+  returns 2 and defines no `STATE` (G1).
+- **`workflow_state`:** the `.state` field missing (2).
+- **Teardown:** a case that makes `$STATE` read-only restores write permission in its own teardown,
+  so the EXIT trap can remove the tree (MiMo r12 M6).
 - **Cross-file assertions:**
   - `release-gate.sh` contains the literal `# croft-release-gate: 1`;
-  - `.github/workflows/release.yml` and `auto-release.yml` exist under the file names `quiet` uses;
+  - `.github/workflows/release.yml` and `auto-release.yml` exist under the file names `quiet` uses,
+    and `ci.yml` under the name `tag_next_patch` selects (GLM r12 M4);
   - executing the library directly exits 2 (G1).
 
 **Prerequisites** (GLM r10 M8):
-- `.gitattributes` with `*.sh text eol=lf` (G5).
 - `jq` and bash 4.4 or later. Report `bash --version`.
 - `shellcheck` on both scripts if it is installed, as in items 1 and 4; say so if it isn't.
 - `bash -n` always.
@@ -1172,12 +1210,15 @@ The owner runs the cut-over from **item 5's tested file**, never from text paste
   git fetch origin "$S"
   d="$(git rev-parse --absolute-git-dir)/croft-cutover"; mkdir -p "$d"
   git show "$S:.github/scripts/cutover-helpers.sh" > "$d/helpers.sh.tmp"
-  [[ "$(git hash-object "$d/helpers.sh.tmp")" == "$(git rev-parse "$S:.github/scripts/cutover-helpers.sh")" ]]
+  want=$(git rev-parse --verify "$S:.github/scripts/cutover-helpers.sh")
+  got=$(git hash-object "$d/helpers.sh.tmp")
+  [[ "$got" == "$want" ]]
   bash -n "$d/helpers.sh.tmp"
   mv "$d/helpers.sh.tmp" "$d/helpers.sh"
   source "$d/helpers.sh"
   ```
-  - Each line is a bare command, so any failure ends the sub-shell.
+  - Each line is a bare command or a plain assignment, so any failure ends the sub-shell
+    (MiMo r12 M6).
   - The library is written beside its target, compared with the blob at `S`, syntax-checked, and
     only then renamed and sourced (MiMo r11 F7).
 - **How failures behave** (MiMo r10 I3, MiMo r11 F1). A helper is used in exactly three forms:
@@ -1190,7 +1231,7 @@ The owner runs the cut-over from **item 5's tested file**, never from text paste
     and the owner reads the message.
 - **Pause, resume and clean-up** (MiMo r11 F2):
   - **What survives a stop:** `.git/croft-cutover/` holds `helpers.sh`, the noted `T` and `L`, and
-    `gated`'s cached script. It survives the sub-shell.
+    `gated`'s temporary copy (rewritten on every call). It survives the sub-shell.
   - **To resume after a stop,** open a new sub-shell, run the loading block again, and continue at
     the step that stopped. **Never run `cutover_done` to resume:** it deletes `T` and `L`.
   - **`cutover_done` runs at exactly two points:** step 8, at the end of a completed cut-over, and
@@ -1206,8 +1247,11 @@ The owner runs the cut-over from **item 5's tested file**, never from text paste
    the cut-over would pick. Fix anything it reports before step 1.
 1. **The `released` ruleset**, named **"croft: released branch"**. Create it only if no ruleset of
    that name exists. Target `refs/heads/released`, with `deletion` and `non_fast_forward` only.
-   Read it back afterwards: `gh api repos/stevedcc/croft/rulesets --jq '.[].name'` lists it
-   (MiMo r11 F7).
+   Read it back afterwards (MiMo r11 F7, GLM r12 M11):
+   - `gh api repos/stevedcc/croft/rulesets --jq '.[] | select(.name == "croft: released branch") | .id'`
+     gives its id;
+   - `gh api repos/stevedcc/croft/rulesets/<id>` shows the target `refs/heads/released`, the rules
+     `deletion` and `non_fast_forward` only, enforcement `active` and no bypass actors.
    - It blocks neither the creation nor a fast-forward.
    - With no `update`, `pull_request` or `required_status_checks` rule, the workflow can still move
      the branch (GLM F10).
@@ -1241,10 +1285,13 @@ The owner runs the cut-over from **item 5's tested file**, never from text paste
       - Production's images are `T`'s, because the ImagePolicy picks the highest semver tag that
         has images. The seed puts the base on `T` too.
       - **If `fix_T` returns 3,** a tag has only one of its two images: a half-failed run. Look
-        before anything is seeded. **If it returns 2,** fix the error and repeat 2.3.3.
+        before anything is seeded.
+      - **If it returns 1,** either a workflow is not disabled, or no tag among the 10 newest has
+        both images. Read the message (GLM r12 M8, MiMo r12 M5).
+      - **If it returns 2,** fix the error and repeat 2.3.3.
    4. **Optional, the owner's call: enforce "no new tags".** If no ruleset named **"cut-over: no new
       release tags"** exists, create one on `refs/tags/v*` with a `creation` rule and no bypass,
-      and read it back the same way.
+      and read it back the same way (target, the `creation` rule, `active`, no bypass).
       - It comes only now, after both waits: earlier, it could fail an in-flight auto-release run's
         tag push.
       - A wrong `v*` tag can't be undone, because "protect release tags" has `non_fast_forward`,
@@ -1298,10 +1345,8 @@ The owner runs the cut-over from **item 5's tested file**, never from text paste
    - **"Taken, run again":** run it again.
    - **Any other non-zero:** read the message before going on. "Not gated" after the merge means
      stop and look.
-   - The `|| echo` keeps the sub-shell alive, so step 8 runs in the same shell (MiMo r10 I3).
-8. **At the end of the cut-over, whether or not you did step 7:** `cutover_done`. If the sub-shell
-   has ended, load the helpers again first. (When it runs at all is stated under "Pause, resume and
-   clean-up".)
+8. **At the end of the cut-over, whether or not you did step 7:** `cutover_done` (see "Pause,
+   resume and clean-up").
 9. **The ungated-commit rule** (item 3) is in force; its scope is stated there (MiMo r11 F4).
    - **Optional, the owner's call:** delete the pre-merge runs of **both** workflows
      (`gh run delete <id>`), so they can't be re-run at all. This loses their logs, including the
@@ -1713,6 +1758,41 @@ GLM r11 and MiMo r11 (reviewed 5d23fe4):
   `remote set-url`.
 - **GLM Minor 7:** "step 2.3.2"; "`v` exists nowhere".
 - **GLM nit:** temporary files live in `$STATE` (G4).
+
+GLM r12 and MiMo r12 (reviewed a608c1d; MiMo: ready):
+- **GLM I1:** `wait_quiet`'s recorded sleeps are asserted (at least 120 between two 0 passes, 30
+  after a 1).
+- **GLM I2 / MiMo M2:** the stub applies `jq -r` and turns a line that is exactly `null` into an
+  empty line, as go-gh's `jsonScalarToString` does. Missing-field cases are required for
+  `workflow_state` and `preflight`.
+- **GLM M1 / MiMo M1:** the Output column is stdout on success only; `gated`'s reason,
+  `preflight`'s `gh --version` and `tag_next_patch`'s prompt and messages go to stderr.
+- **GLM M2:** a fresh fixture and an empty stub log per context.
+- **GLM M3 / MiMo M4:** the codes the contracts give are now required cases:
+  - `sync_released`: no `T`, inner failure, half-imaged;
+  - `tag_next_patch`: `ci` unfinished, no stable tag, a non-refusal push failure, read-back
+    mismatch;
+  - `preflight`: 3 and 2 passed through, `gh --version`;
+  - `newest_with_images`: both error sources;
+  - `note`: invalid content;
+  - `cutover_done`: failure.
+- **GLM M4:** `ci.yml` is in the cross-file assertions.
+- **GLM M5:** `quiet`'s row carries `-R stevedcc/croft`; the `ci` listing is newest first.
+- **GLM M6:** `gated`'s copy is rewritten on every call.
+- **GLM M7:** G5 says "created"; it is a deliverable; no renormalisation is needed.
+- **GLM M8 / MiMo M5:** step 2.3.3 explains `fix_T`'s 1.
+- **GLM M9:** a paginated failure may print earlier pages; harmless, as stated.
+- **GLM M10:** a push failure is 1 when origin has `v` meanwhile, else 2.
+- **GLM M11:** the ruleset read-backs check target, rules, enforcement and bypass.
+- **GLM M12:**
+  - step 7's and step 8's restatements are removed;
+  - the live check is stated only at 2.3.2;
+  - the history line is reworded.
+- **GLM M13:** G1 refuses outside a clone; the owner host is Linux or macOS.
+- **MiMo M3:** the `fix_T` case is named.
+- **MiMo M6:**
+  - the read-only-`$STATE` case restores permissions in its teardown;
+  - the loading block uses `git rev-parse --verify` through plain assignments.
 
 ## Out of scope
 
