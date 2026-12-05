@@ -15,11 +15,17 @@ round on d6078a8, and no commit carries it.
   - the cut-over rebuilt on item 4, with a race-free freeze that also disables `release.yml`,
     rechecks at every step, and an abort path;
   - the false statements about main corrected.
-- This commit, "round 8 (GLM r7 + MiMo r7)":
+- 62fa6b5 "round 8 (GLM r7 + MiMo r7)":
   - H7b's expected output is computed from the real `Decide`;
   - the ungated-commit rule names re-runs of pre-merge `auto-release.yml` runs;
   - the cut-over rechecks without syncing, persists `T`, and reads only remote state;
   - item 4's test is self-contained in a temporary repository;
+  - the minors.
+- This commit, "round 9 (GLM r8 + MiMo r8)":
+  - every helper checks each step itself, because `set -e` is ignored in functions used as
+    conditions;
+  - `T` is fixed when `release.yml` is disabled, and the seed refuses a newer tag or one without
+    images;
   - the minors.
 
 **Main since 52f90e0** (verified at cb26bbf, 2026-12-05): about 25 commits over about 80 files:
@@ -167,7 +173,8 @@ The hand-offs:
       2026-12-05).
     - The gate is judged before "already released", so the dry run still shows the refusal (GLM r7
       Minor 4).
-  - (c) the H7 head (item 4's commit), a gated commit.
+  - (c) **item 4's commit** (not just "the head": a later fix-up commit would have a different diff,
+    GLM r8 M7), a gated commit.
   - **Outputs:** each run's `gh run view <id> --log` lines from the `Check the release gate` and
     `Decide` steps, and `git ls-remote --tags origin` before and after (no new tag).
 - **H8, clean-up and PR.** You commit the evidence commit (`--allow-empty`), then report.
@@ -672,12 +679,18 @@ F5):
   - Otherwise, fix it on `main` and release the next patch. `auto-release` counts from the highest
     git tag, so the red version number is skipped.
 - **THE ungated-commit rule.** It is stated here once; item 4 and owner action 8 point here.
+  - **When it binds** (MiMo r8 M5): this README text ships with the merge and states the rule
+    without a time limit. For this brief, it binds from the cut-over's freeze (owner step 2) on.
+  - **Before the freeze,** hand-tagging main as today is fine: v0.8.1 was such a tag, on the ungated
+    cb26bbf, and it is what the base follows now.
+
   Never, on a commit without the gate:
   - push a `v*` tag by hand;
   - dispatch `release.yml`;
   - re-run, in any form, a `release.yml` run.
 
-  And never re-run, in any form, an `auto-release.yml` run created before the merge.
+  And never re-run, in any form, an `auto-release.yml` run created from main before the merge
+  (GLM r8 M6). Run that way, it is the old auto-release.
   - **Check a commit** with `gated <sha>` (owner helper block) or
     `bash .github/scripts/release-gate.sh <sha>` from a gated checkout. Exit 0 means gated.
   - **Why code can't guard this:** "Each workflow run will use the version of the workflow that is
@@ -688,16 +701,21 @@ F5):
     - A re-run "will also use the same `GITHUB_SHA` (commit SHA) and `GITHUB_REF` (git ref) of the
       original event" ("Re-running workflows and jobs").
     - So a re-run of a pre-merge `auto-release.yml` run runs the **old** auto-release, the one at
-      pre-merge main: it has no gate check, tags its commit, and dispatches the old `release.yml` on
-      that tag (MiMo r7 I2, GLM r7 I2).
+      pre-merge main. It has no gate check. At worst (a Renovate commit that no stable tag
+      contains, which the old `Decide` still requires) it tags its commit and dispatches the old
+      `release.yml` on that tag (MiMo r7 I2, GLM r7 I2, GLM r8 M6).
     - On an ungated commit, every one of these runs the old file, which tags before smoke.
-  - **Which re-runs are safe:** exactly those whose run commit (`GITHUB_SHA`) is gated.
+  - **Which re-runs are safe:** those whose run executes a gated workflow file.
     - A `release.yml` run on a gated tag or branch.
-    - An `auto-release.yml` run created after the merge: its commit is post-merge main, which has
-      item 4's check.
-  - **What code does guard:** a **new** `auto-release.yml` run. It runs on `workflow_run`, whose
-    commit is the "Last commit on default branch", so after the merge every new run is the new copy
-    (item 4).
+    - An `auto-release.yml` run created from main after the merge: its commit is post-merge main,
+      which has item 4's check.
+    - Any `auto-release.yml` dispatch, at any ref, old copies included: a dispatch is always a dry
+      run, and "Refuse a dispatch that would tag" exits 1 otherwise. That holds at cb26bbf too
+      (MiMo r8 M6).
+  - **What code does guard:** a **new** `auto-release.yml` run from `workflow_run`, whose commit is
+    the "Last commit on default branch". After the merge, every such run is the new copy (item 4).
+  - **Every path that can tag before smoke is one of the four above:** a hand tag, a `release.yml`
+    dispatch, a `release.yml` re-run, and a pre-merge auto-release re-run.
   - **The old runs:** "Re-run all jobs" on, say, v0.7.16's red run (re-runnable for 30 days: "You can
     re-run a workflow run … up to 30 days after its initial run") would push `0.7.16`, `0.7` and
     `latest` before its smoke legs again. Flux is unaffected, because its ImagePolicy picks the
@@ -784,18 +802,23 @@ the new copy, whichever commit it judges.
    - **It never touches your worktree, index, branches or worktrees** (GLM r7 I4). Real commits are
      only read (`git show`, `git cat-file`). Synthetic commits are built in a throwaway repository
      it creates itself:
-     - `tmp=$(mktemp -d)` with `trap 'rm -rf "$tmp"' EXIT`;
-     - `git init -q "$tmp"`;
-     - write the variants of `release.yml` there, each derived from
-       `git show HEAD:.github/workflows/release.yml`;
-     - commit each with `git -C "$tmp" -c user.name=test -c user.email=test@invalid commit -q`;
-     - run the script against them with `(cd "$tmp" && bash "$script" <sha>)`.
+     - `script="$(git rev-parse --show-toplevel)/.github/scripts/release-gate.sh"`, an absolute path,
+       because the synthetic cases run in another directory;
+     - `tmp=$(mktemp -d)` with `trap 'rm -rf "$tmp"' EXIT`, then `git init -q "$tmp"`;
+     - each variant is `git show HEAD:.github/workflows/release.yml` with one change, written to
+       `$tmp/.github/workflows/release.yml`;
+     - then `git -C "$tmp" add .github/workflows/release.yml` and
+       `git -C "$tmp" -c user.name=test -c user.email=test@invalid -c commit.gpgsign=false commit -q -m <case>`;
+     - run the script with `(cd "$tmp" && bash "$script" "$(git -C "$tmp" rev-parse HEAD)")`.
    - **Assertions:**
      - exit 1 for `v0.8.0^{commit}` and for 5e4846d (pre-gate, in this repo);
      - exit 0 for `HEAD` (gated, after this item);
      - exit 2 for a sha that doesn't exist;
-     - in the temporary repository: exit 0 for the complete file, exit 1 for the file without the
-       `  tag:` line, and exit 1 for the file without `push-by-digest=true`.
+     - in the temporary repository: exit 0 for the unchanged file. Then exit 1 for each of **five**
+       variants, one per required string with that string removed (GLM r8 M8): the marker line,
+       `  tag:`, `    needs: [tag]`, `push-by-digest=true` and `  base:`. A loop over the five
+       strings is enough. Every requirement then has a failing case, so dropping any of them from
+       the script turns the test red.
 
    It is not wired into `ci.yml` (shallow checkout, no tags); say so in the commit message.
 5. **README "Releases":** one paragraph that auto-release refuses ungated commits and why, pointing
@@ -809,10 +832,15 @@ the new copy, whichever commit it judges.
   Revert, and the test passes. Quote both.
 - **H7b** (dry runs through the controller):
   - (a) and (b) print the "predates the release gate" decision;
-  - (c) prints `present=true`, then `Decide`'s allow-list decision, "not a dependency-only merge
-    (outside the allow-list: …): no release". Item 4's commit touches `.github/scripts/*` and
-    `README.md`, and `Decide` checks the allow-list before the author (MiMo r7 I1, GLM r7 I3). The
-    list must name exactly the commit's off-list files;
+  - (c) prints `present=true`, then `Decide`'s allow-list decision. With item 4's files as specified
+    (`git diff --name-only` sorts `-test` before `.sh`, and `.github/` before `README.md`), the line
+    is exactly:
+    `not a dependency-only merge (outside the allow-list: .github/scripts/release-gate-test.sh .github/scripts/release-gate.sh README.md): no release`.
+    - Item 4's commit also touches `release.yml` and `auto-release.yml`, which are on the
+      allow-list.
+    - `Decide` checks the allow-list before the author (MiMo r7 I1, GLM r7 I3, GLM r8 M7).
+    - If the commit's file list differs, the expected list is that commit's off-list files, in that
+      order;
   - `git ls-remote --tags origin` is unchanged.
 - **actionlint** on `auto-release.yml`, and `shellcheck` on both scripts if it is installed.
 
@@ -852,64 +880,114 @@ Steps 1-6 run back to back, by the owner or by the orchestrator with the owner's
   commits. So **step 6 needs no `ci` wait**.
 - **What code can't guard** is the ungated-commit rule in item 3: hand tags, dispatches and re-runs
   of ungated or pre-merge runs. During the cut-over, step 2.3 enforces most of it by disabling
-  `release.yml`, and the optional tag ruleset in step 1 enforces the hand-tag part (GLM r7 I1).
+  `release.yml`, and the optional tag ruleset in step 2.4 enforces the hand-tag part (GLM r7 I1).
   Afterwards it is a rule.
 
 ### The helper block
 
-Paste this once into a **fresh sub-shell started for the cut-over** (`bash`, in a croft clone), and
-use that sub-shell for steps 1-7. `set -e` ends the sub-shell at the first failure, which is the
-intent: a failed check stops the cut-over. Re-enter with a new sub-shell and the same block.
-- **Every check reads GitHub, not local state:** tags and branches through `git ls-remote`, and
-  main through a fresh fetch. The owner merges in the web UI, and local refs go stale (MiMo r7 I3,
-  GLM r6 M2).
-- **`T`, the tag seeded at step 3, is kept in `.git/croft-cutover.T`,** so a new sub-shell still has
-  it (GLM r7 Minor 6).
+Paste this once into a **fresh sub-shell started for the cut-over** (`bash` 4.4 or later, in a croft
+clone), and use that sub-shell for steps 1-7. `set -e` ends the sub-shell when a top-level command
+fails: a failed check stops the cut-over. Re-enter with a new sub-shell and the same block.
+- **Never rely on `set -e` inside a helper** (GLM r8 I1). Bash ignores errexit in a function called
+  from `if`, `while`, `&&`, `||` or `!`, and command substitutions don't inherit it unless
+  `inherit_errexit` is set.
+  - So every helper checks each step itself (`|| return 1`) and validates what it returns: a tag
+    must match the semver pattern, and a commit must be 40 hex characters.
+  - `gated` runs main's script only after checking that it was written, is non-empty and is the
+    gate script.
+  - Every helper was audited for this: `latest_tag`, `tag_commit`, `released_at`, `note_T`,
+    `noted_T`, `has_images`, `sync_released`, `new_tag`, `gated`, `quiet` and `wait_quiet`.
+- **Every check reads GitHub, not local state:** tags and branches through `git ls-remote`, main
+  through a fresh fetch, and images through the packages API (MiMo r7 I3, GLM r6 M2).
+- **`T`** is fixed at step 2.3. It is kept in `.git/croft-cutover/T`, written atomically, so a new
+  sub-shell still has it. `noted_T` refuses loudly when it is missing (MiMo r8 M7).
 
 ```bash
 set -euo pipefail
-latest_tag() { git ls-remote --tags --refs origin | sed 's#.*refs/tags/##' \
-  | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
-tag_commit() { local all; all=$(git ls-remote --tags origin)
-  awk -v r="refs/tags/$1^{}" '$2==r{print $1}' <<<"$all" | grep . \
-  || awk -v r="refs/tags/$1" '$2==r{print $1}' <<<"$all"; }
-released_at() { git ls-remote origin refs/heads/released | cut -f1; }
-noted_T() { cat "$(git rev-parse --git-dir)/croft-cutover.T"; }
-# Creates released at the newest stable tag, or fast-forwards it there. Stops on anything else.
-sync_released() {
-  local T C cur st; T=$(latest_tag); C=$(tag_commit "$T"); cur=$(released_at)
-  echo "newest stable tag $T ($C); released at ${cur:-absent}"
-  if [[ -z "$cur" ]]; then
-    gh api -X POST repos/stevedcc/croft/git/refs -f ref=refs/heads/released -f sha="$C" > /dev/null
-  elif [[ "$cur" != "$C" ]]; then
-    st=$(gh api "repos/stevedcc/croft/compare/$cur...$C" --jq .status)
-    [[ "$st" == ahead ]] || { echo "released is $st of $T: stop"; return 1; }
-    gh api -X PATCH repos/stevedcc/croft/git/refs/heads/released -f sha="$C" -F force=false > /dev/null
+shopt -s inherit_errexit
+STATE="$(git rev-parse --absolute-git-dir)/croft-cutover"
+SEMVER='^v[0-9]+\.[0-9]+\.[0-9]+$'
+latest_tag() { local refs t
+  refs=$(git ls-remote --tags --refs origin) || return 1
+  t=$(sed 's#.*refs/tags/##' <<<"$refs" | grep -E "$SEMVER" | sort -V | tail -n 1) || return 1
+  [[ "$t" =~ $SEMVER ]] || { echo "no stable tag on origin" >&2; return 1; }
+  echo "$t"; }
+tag_commit() { local all c
+  all=$(git ls-remote --tags origin) || return 1
+  c=$(awk -v r="refs/tags/$1^{}" '$2==r{print $1}' <<<"$all") || return 1
+  [[ -n "$c" ]] || c=$(awk -v r="refs/tags/$1" '$2==r{print $1}' <<<"$all") || return 1
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || { echo "tag $1 not on origin" >&2; return 1; }
+  echo "$c"; }
+released_at() { local l; l=$(git ls-remote origin refs/heads/released) || return 1; cut -f1 <<<"$l"; }
+note_T() { [[ "$1" =~ $SEMVER ]] || return 1; mkdir -p "$STATE" || return 1
+  printf '%s\n' "$1" > "$STATE/T.tmp" || return 1; mv "$STATE/T.tmp" "$STATE/T" || return 1; }
+noted_T() { local t; [[ -s "$STATE/T" ]] || { echo "no noted T in $STATE: do step 2.3 first, in this clone" >&2; return 1; }
+  t=$(cat "$STATE/T") || return 1; [[ "$t" =~ $SEMVER ]] || return 1; echo "$t"; }
+# Both images carry the tag's version on GHCR: the running pods can be on it.
+has_images() { local v=${1#v} x n
+  for x in api web; do
+    n=$(gh api --paginate "/users/stevedcc/packages/container/croft-$x/versions" \
+          --jq ".[] | select(.metadata.container.tags | index(\"$v\")) | .name") || return 1
+    [[ -n "$n" ]] || { echo "ghcr.io/stevedcc/croft-$x:$v does not exist" >&2; return 1; }
+  done; }
+# Creates released at the noted T, or fast-forwards it there. Refuses a newer tag, a tag without
+# images, and anything but create / identical / fast-forward.
+# With --seed-at-noted-T it seeds at T even though a newer tag exists (step 3 explains when).
+sync_released() { local T now C cur st
+  T=$(noted_T) || return 1
+  now=$(latest_tag) || return 1
+  if [[ "$now" != "$T" ]]; then
+    echo "$now appeared after T=$T was fixed at step 2.3; it has no images" >&2
+    [[ "${1:-}" == --seed-at-noted-T ]] || { echo "refused: read step 3" >&2; return 1; }
   fi
-  echo "$T" > "$(git rev-parse --git-dir)/croft-cutover.T"
-  echo "released now at $(released_at); noted T=$T"
-}
-# Check only: has a stable tag appeared since step 3? Prints it; never moves anything.
-new_tag() { local now; now=$(latest_tag); [[ "$now" == "$(noted_T)" ]] || echo "$now"; }
-# Is <commit-ish> gated? Uses main's own script (after the merge); refreshes main and tags first.
-gated() { git fetch -q origin main --tags --force
-  git show origin/main:.github/scripts/release-gate.sh > "$(git rev-parse --git-dir)/release-gate.sh"
-  bash "$(git rev-parse --git-dir)/release-gate.sh" "$1"; }
-# Run state of both workflows in ONE listing, so no run can finish between two checks. 200 recent
-# runs: an in-flight release run is among them unless 200 newer runs started meanwhile (MiMo r7 M5).
-busy() { gh run list -R stevedcc/croft --limit 200 --json status,workflowName,databaseId \
-  --jq '.[] | select(.status != "completed") | select(.workflowName == "Release" or .workflowName == "auto-release")'; }
+  has_images "$T" || return 1
+  C=$(tag_commit "$T") || return 1
+  cur=$(released_at) || return 1
+  if [[ -z "$cur" ]]; then
+    gh api -X POST repos/stevedcc/croft/git/refs -f ref=refs/heads/released -f sha="$C" > /dev/null || return 1
+  elif [[ "$cur" != "$C" ]]; then
+    st=$(gh api "repos/stevedcc/croft/compare/$cur...$C" --jq .status) || return 1
+    [[ "$st" == ahead ]] || { echo "released is $st of $T: stop" >&2; return 1; }
+    gh api -X PATCH repos/stevedcc/croft/git/refs/heads/released -f sha="$C" -F force=false > /dev/null || return 1
+  fi
+  cur=$(released_at) || return 1; [[ "$cur" == "$C" ]] || return 1
+  echo "released at $C = $T"; }
+# Check only: prints a stable tag newer than T; prints nothing if there is none. Never moves anything.
+new_tag() { local T now; T=$(noted_T) || return 1; now=$(latest_tag) || return 1
+  [[ "$now" == "$T" ]] || echo "$now"; }
+# Exit 0 only if <commit-ish> is gated according to main's own script; any failure is "not gated".
+gated() { local f="$STATE/release-gate.sh"
+  mkdir -p "$STATE" || return 1
+  git fetch -q origin main --tags --force || return 1
+  rm -f "$f" || return 1
+  git show origin/main:.github/scripts/release-gate.sh > "$f.tmp" || { rm -f "$f.tmp"; return 1; }
+  { [[ -s "$f.tmp" ]] && grep -qF 'croft-release-gate: 1' "$f.tmp"; } \
+    || { rm -f "$f.tmp"; echo "origin/main has no usable release-gate.sh" >&2; return 1; }
+  mv "$f.tmp" "$f" || return 1
+  bash "$f" "$1"; }
+# Exit 0: no Release/auto-release run is unfinished (one listing for both). 1: some are (listed).
+# 2: the listing failed. 200 recent runs: an unfinished one is among them unless 200 newer runs
+# started meanwhile (MiMo r7 M5).
+quiet() { local out
+  out=$(gh run list -R stevedcc/croft --limit 200 --json status,workflowName,databaseId \
+    --jq '.[] | select(.status != "completed") | select(.workflowName == "Release" or .workflowName == "auto-release")') || return 2
+  [[ -z "$out" ]] || { printf 'unfinished:\n%s\n' "$out"; return 1; }; }
+# Returns when quiet() held twice in a row, 2 minutes apart; returns 2 if a listing failed.
+wait_quiet() { local rc
+  while :; do
+    if quiet; then sleep 120; if quiet; then return 0; else rc=$?; fi; else rc=$?; fi
+    (( rc == 1 )) || return "$rc"
+    sleep 30
+  done; }
 ```
 
 ### The steps
 
-1. **Rulesets** (GLM r6 M8). These are repeat-safe: create each only if it is missing (MiMo r7 M4).
-   - **`refs/heads/released`:** `deletion` and `non_fast_forward` only. It blocks neither the
-     creation nor a fast-forward, and with no `update`, `pull_request` or `required_status_checks`
-     rule the workflow can still move the branch (GLM F10).
-   - **Optional, the owner's call (GLM r7 I1):** a temporary ruleset on `refs/tags/v*` with a
-     `creation` rule and no bypass. It enforces step 2.4: a wrong `v*` tag can't be undone, because
-     "protect release tags" forbids update and deletion. Delete it at step 6.
+1. **The `released` ruleset** (GLM r6 M8). It is repeat-safe: create it only if it is missing (MiMo
+   r7 M4). Target `refs/heads/released`, with `deletion` and `non_fast_forward` only.
+   - It blocks neither the creation nor a fast-forward.
+   - With no `update`, `pull_request` or `required_status_checks` rule, the workflow can still move
+     the branch (GLM F10).
 2. **Freeze, race-free** (MiMo r6 C1 and I1):
    1. `gh workflow disable auto-release.yml -R stevedcc/croft`. From now on no auto-release run
       starts.
@@ -918,70 +996,104 @@ busy() { gh run list -R stevedcc/croft --limit 200 --json status,workflowName,da
       - Whether a `workflow_run` event that arrives meanwhile is dropped or delivered later is not
         documented. Either way is safe: a later delivery would come after step 6, so it is judged
         by item 4's copy (MiMo r7 M3, GLM r7 Minor 1).
-   2. Wait for quiet: `busy` must print nothing **twice in a row, at least 2 minutes apart**.
+   2. `wait_quiet`.
       - **One listing for both workflows** removes the interleaving of two separate checks, where an
         auto-release run dispatches `release.yml` and completes between them.
       - **The second listing** covers the listing lag. Auto-release completes after waiting at most
         60 s for its dispatched run to be listed (`auto-release.yml` `Dispatch the release`). So a
         run it dispatched shows up within the 2 minutes, or it has already finished.
-      - **If `busy` shows a run,** let it finish (don't cancel a half-tagged release), then start the
-        wait again.
+      - **Unfinished runs are waited out,** never cancelled (a half-tagged release is worse).
       - "Disabling a workflow doesn't cancel its existing runs" ("Disabling and enabling a
         workflow"), which is why this wait exists.
-   3. `gh workflow disable release.yml -R stevedcc/croft`. Disabled, it can't be dispatched or
-      re-run, and no tag push triggers it: "You can't re-run a workflow run, or any of its jobs,
-      while the workflow is disabled" ("Re-running workflows and jobs"; MiMo r7 M3). This comes
-      after the quiet wait, so an in-flight auto-release can't find it disabled halfway.
-   4. Push no `v*` tag by hand until step 6.
+   3. **Disable `release.yml` and fix `T`:**
+      1. `gh workflow disable release.yml -R stevedcc/croft`. Disabled, it can't be dispatched or
+         re-run, and no tag push triggers it: "You can't re-run a workflow run, or any of its jobs,
+         while the workflow is disabled" ("Re-running workflows and jobs"; MiMo r7 M3). This comes
+         after the quiet wait, so an in-flight auto-release can't find it disabled halfway.
+      2. `wait_quiet` again. A tag pushed between 2.2 and the disable started a run, which must
+         finish.
+      3. `T=$(latest_tag); note_T "$T"; has_images "$T"`.
+      - From the disable on, a new tag gets no run and no images. So `T` is the newest tag that can
+        have images, and `has_images` confirms both `croft-api:X.Y.Z` and `croft-web:X.Y.Z` exist
+        (MiMo r8 I1, GLM r8 M2).
+      - If `has_images` fails, `T` has no images (its image job failed, or it was pushed after the
+        disable). Stop and abort ("Abort and resume"). After a release with images, restart.
+   4. **Optional, the owner's call (GLM r7 I1, GLM r8 M4): enforce "no hand tags".** Create a
+      temporary ruleset named **"cut-over: no new release tags"** (distinct from "protect release
+      tags", which targets the same `refs/tags/v*`), with a `creation` rule and no bypass.
+      - It is created only now, after both waits: earlier, it could fail an in-flight auto-release
+        run's tag push.
+      - A wrong `v*` tag can't be undone, because "protect release tags" has `non_fast_forward`,
+        `deletion` and `update` with no bypass (verified through the API by GLM r8).
+   5. Push no `v*` tag by hand until step 6.
 3. **Seed:**
-   - First run `busy` once more; it must print nothing. That covers a run created late from a `ci`
-     that finished just before 2.1 (GLM r7 Minor 2).
-   - Then `sync_released`. It notes `T`.
-   - `released` is created at the newest stable tag, which is what the base follows today, whatever
-     its run's colour. So nothing changes in the cluster.
-   - It is safe to repeat: if `released` already exists behind `T`, it is fast-forwarded; anything
-     else stops (MiMo r6 M1, GLM r6 M1).
-   - Check `flux get sources git croft -n flux-system`: the revision must be `$T@sha1:<released_at>`.
+   - `quiet` must succeed: one more listing, for a run created late from a `ci` that finished just
+     before 2.1 (GLM r7 Minor 2).
+   - Then `sync_released`.
+   - It seeds at the noted `T`, never at whatever is newest. It **refuses** if a newer tag appeared
+     after 2.3, or if `T` lacks images (MiMo r8 I1).
+     - A newer tag `X` means someone broke 2.5. `X` has no images, and until the repoint the
+       semver base follows it, so the cluster runs base `X` on images `T`.
+     - Never seed at `X`. Once you have looked at `X`, run `sync_released --seed-at-noted-T`: it
+       seeds at `T`, and the repoint in step 4 puts the base back on `T`, the matched pair.
+     - Record `X` as unreleased. After step 6 it may be dispatched only if `gated "$X"`; otherwise
+       its changes ship with step 7's tag.
+   - Otherwise it is safe to repeat: if `released` already exists behind `T`, it is fast-forwarded;
+     anything else stops (MiMo r6 M1, GLM r6 M1).
+   - Check `flux get sources git croft -n flux-system`: the revision must be
+     `$(noted_T)@sha1:$(released_at)` (GLM r8 M1: `T` is not a shell variable outside the helpers).
+     Flux may still lag; wait for its next reconcile.
 4. **Repoint Flux:**
    - In `~/sites/flux/bootstrap/apps/crawford-dev.yaml`, GitRepository `croft`: replace
      `ref: semver: ">=0.6.8"` with `ref: branch: released`, and update its comments (the header's
      "the base follows the tag by semver"; "To hold a version, replace this with `tag: vX.Y.Z`"
      stays true).
    - Commit and push the flux repo.
-   - Wait until `flux get sources git croft -n flux-system` is Ready at `released@sha1:<released_at>`.
-   - **Then check, never sync** (GLM r7 I1): `new_tag` must print nothing.
-   - **If it prints a tag `X`,** someone broke step 2.4. `X` has no images, because `release.yml`
-     is disabled.
+   - Wait until `flux get sources git croft -n flux-system` is Ready at `released@sha1:$(released_at)`.
+   - **Then check, never sync** (GLM r7 I1): `X=$(new_tag)`, and `X` must be empty.
+   - **If it isn't,** someone broke step 2.5 after the seed. `X` has no images, because
+     `release.yml` is disabled.
      - Until the repoint, semver followed `X`. The repoint has just put the base back on `released`,
-       `T`'s commit, which the running images were built for. So **leave `released` alone**: this is
+       `T`'s commit, which has images (`has_images` at 2.3). So **leave `released` alone**: this is
        the matched pair again.
-     - `X` stays unreleased. After step 6 it may be dispatched only if `gated X`; otherwise its
+     - `X` stays unreleased. After step 6 it may be dispatched only if `gated "$X"`; otherwise its
        changes ship with step 7's tag.
-5. **Merge the PR** with a merge commit. Then `new_tag` again, with the same reading as in step 4.
-6. **Unfreeze:**
-   - `gh workflow enable release.yml -R stevedcc/croft`, then
-     `gh workflow enable auto-release.yml -R stevedcc/croft`.
-   - Delete the optional tag ruleset from step 1.
+5. **Merge:**
+   - First repeat the "When" diff, so that a Renovate workflow-pin merge since then can't slip in
+     (GLM r8 M10). It must print nothing.
+   - Merge the PR with a merge commit.
+   - Then `X=$(new_tag)`, with the same reading as in step 4.
+6. **Unfreeze**, in this order (MiMo r8 M4, GLM r8 M4):
+   1. Delete the "cut-over: no new release tags" ruleset if it exists, then check that
+      `gh api repos/stevedcc/croft/rulesets --jq '.[].name'` no longer lists it. Deleting it first
+      means an auto-release run can't start and then fail at "Tag and push".
+   2. `gh workflow enable release.yml -R stevedcc/croft`.
+   3. `gh workflow enable auto-release.yml -R stevedcc/croft`.
    - No `ci` wait: item 4 refuses ungated commits.
    - From here on, a gated stable release moves `released` when green, and a red one moves nothing.
    - A tag that appears from now on can be a legitimate gated release, for example a Renovate
      commit merged after the merge (MiMo r7 M1). Judge it with `gated <tag>`, not by `new_tag`
      alone.
-7. **Recommended, right after step 6** (GLM r6 M5, MiMo r7 I3):
+7. **Recommended, right after step 6** (GLM r6 M5, MiMo r7 I3, GLM r8 M3):
    ```bash
    git fetch origin main --tags --force
+   H=$(git rev-parse origin/main)   # the one commit listed, checked and tagged
    N=$(latest_tag)
-   git log --oneline "$(tag_commit "$N")"..origin/main
+   git log --oneline "$(tag_commit "$N")..$H"
+   if gated "$H"; then echo "tag $H as the next patch after $N"; else echo "not gated: stop"; fi
    ```
-   - **If that lists commits** and `gated origin/main` exits 0, tag main's head as the next patch
-     after `N`, so the frozen-window updates ship through the new workflow:
-     `git tag -a vX.Y.(Z+1) -m "Croft X.Y.(Z+1)" origin/main && git push origin vX.Y.(Z+1)`.
+   - **If the log lists commits and `gated` said yes,** tag that same `$H` as the next patch after
+     `N`, so the frozen-window updates ship through the new workflow:
+     `git tag -a vX.Y.(Z+1) -m "Croft X.Y.(Z+1)" "$H" && git push origin vX.Y.(Z+1)`.
+   - **If `gated` said no** after the merge, stop: main's head should be gated, so something is
+     wrong.
    - `N` is recomputed here, not taken from `T`. A gated auto-release may have tagged meanwhile.
    - **If the push fails because the tag exists,** auto-release got there first (GLM r7 Minor 9):
-     recompute `N` and repeat the check.
-8. **From now on, the ungated-commit rule** (item 3) applies: to the red v0.7.14-v0.7.16 runs, to
-   every pre-merge `release.yml` run, and to every pre-merge `auto-release.yml` run. GitHub keeps
-   runs re-runnable for 30 days.
+     recompute `N` and repeat.
+   - **Finally, remove the cut-over's state:** `rm -rf "$STATE"` (GLM r8 M9).
+8. **From the freeze on, the ungated-commit rule** (item 3) applies: to the red v0.7.14-v0.7.16
+   runs, to every pre-merge `release.yml` run, and to every pre-merge `auto-release.yml` run.
+   GitHub keeps runs re-runnable for 30 days.
    - **Optional, the owner's call (GLM r2 M8, MiMo r7 I2):** delete the pre-merge runs of **both**
      workflows (`gh run delete <id>`), so they can't be re-run at all. This loses their logs,
      including the record of the #135 incident, so keep the red runs' URLs and failing lines in
@@ -1004,10 +1116,12 @@ busy() { gh run list -R stevedcc/croft --limit 200 --json status,workflowName,da
 This applies at any step before the merge (MiMo r7 M4, GLM r7 Minor 7). Undo only what was done:
 1. If step 4's flux commit exists, revert it, so the base follows `semver: ">=0.6.8"` again, and
    wait until Ready.
-2. Enable whatever step 2 disabled: `release.yml` first, then `auto-release.yml`.
-3. Delete the optional tag ruleset, if it exists.
+2. Delete the "cut-over: no new release tags" ruleset, if it exists, and check that it is gone. This
+   comes **before** the enables (GLM r8 M4).
+3. Enable whatever step 2 disabled: `release.yml` first, then `auto-release.yml`.
 4. Leave `released` where it is. Nothing follows it, and the next attempt's `sync_released`
    fast-forwards it.
+5. `rm -rf "$STATE"`: the next attempt fixes a new `T` at its own step 2.3.
 
 After the merge there is nothing to abort: finish steps 6 and 7.
 
@@ -1021,10 +1135,12 @@ needs `release.yml` enabled, which it now is), then restart at "When". Step 1 is
 | The procedure as written, then a gated release | Moves only on a green stable release (`base` job) | Tagged only after smoke | **Yes** |
 | A release run in flight at the freeze | `sync_released` seeds at its tag, which the base already follows | As the old workflow did, before 20b | **Yes, nothing new:** step 2.2's single listing, twice, waits it out |
 | A Renovate commit merged before step 5, with `ci` finishing after step 6 | Stays | Nothing: item 4 refuses it | **Yes;** it ships with step 7's tag |
-| A Renovate commit whose `ci` finishes during the freeze | Stays | Nothing (the event is dropped) | **Yes;** it ships with step 7's tag |
+| A Renovate commit whose `ci` finishes during the freeze | Stays | Nothing: the event is dropped, or delivered after step 6 and refused by item 4 (not documented which) | **Yes;** it ships with step 7's tag |
 | A re-run or dispatch of `release.yml` during the freeze | Stays | Nothing: disabled, so GitHub refuses it | **Yes** |
-| A hand tag before the repoint is Ready (breaks step 2.4; the optional tag ruleset prevents it) | Semver follows it until the repoint is Ready, then the repoint puts it back on `released` (`T`); step 4 checks and does not sync | None (`release.yml` is disabled) | **Transient:** base `X` on images `T` until Ready, then the matched pair again. The tag stays unreleased. |
-| A hand tag after the repoint (breaks step 2.4) | Stays on `released` | None | **Yes;** the tag stays unreleased unless gated (step 5) |
+| A hand tag between 2.2 and the disable in 2.3 | Semver follows it | Its run (old workflow) completes in 2.3's second `wait_quiet` | **As before 20b:** it becomes `T` only if `has_images` confirms its images |
+| A hand tag after the disable, before the seed (breaks 2.5; the optional ruleset prevents it) | Semver follows `X` until the repoint | None | **Transient:** the seed refuses; with `--seed-at-noted-T` it seeds at `T`, and the repoint restores the matched pair (MiMo r8 I1) |
+| A hand tag after the seed, before the repoint is Ready (breaks 2.5) | Semver follows `X` until Ready, then the repoint puts it back on `released` (`T`); step 4 checks and does not sync | None (`release.yml` is disabled) | **Transient:** base `X` on images `T` until Ready, then the matched pair again. The tag stays unreleased. |
+| A hand tag after the repoint (breaks step 2.5) | Stays on `released` | None | **Yes;** the tag stays unreleased unless gated (step 5) |
 | A red release on a gated commit, after step 6 | Stays | Nothing tagged | **Yes** |
 | A Renovate commit merged after the merge, released by auto-release between steps 6 and 7 | Moves on green (`base` job) | Tagged after smoke | **Yes;** step 7 recomputes `N` and may find nothing left to tag (MiMo r7 M1) |
 | A re-run of a pre-merge `auto-release.yml` run, after step 6 | Old auto-release: tags its commit | Old `release.yml`: tags before smoke | **No:** the ungated-commit rule (item 3); optional deletion of the old runs (owner action 8) |
@@ -1210,6 +1326,48 @@ GLM r7 and MiMo r7 (reviewed 78c30da):
   fetches.
 - **GLM Minor 9:** step 7's collision with auto-release is handled.
 - **GLM Minor 10:** the test says to fetch tags, and exits 2 with a hint.
+
+GLM r8 and MiMo r8 (reviewed 62fa6b5):
+- **GLM I1, `gated` failing open:** fixed, and every helper audited.
+  - `shopt -s inherit_errexit`.
+  - Every step has an explicit `|| return 1`.
+  - Return values are validated (semver tag, 40-hex commit).
+  - `gated` writes main's script to a temporary file, checks that it is non-empty and contains
+    `croft-release-gate: 1`, and only then runs it. Any failure means "not gated".
+  - `quiet` and `wait_quiet` replace `busy`, returning 0, 1 or 2, so the waits are mechanical
+    (GLM r8 M10).
+- **MiMo I1 / GLM M2, a hand tag before the seed:** `T` is fixed at step 2.3, right after
+  `release.yml` is disabled and a second `wait_quiet`, and `has_images` confirms it.
+  `sync_released` seeds at the noted `T`. It refuses a newer tag unless told
+  `--seed-at-noted-T`, which is the defined recovery: the repoint then restores the matched pair.
+  The table rows are split by window.
+- **GLM M1:** step 3's Flux check uses `$(noted_T)` and `$(released_at)`.
+- **GLM M3:** step 7 lists, checks and tags one pinned `$H`; "not gated" after the merge means stop.
+- **GLM M4 / MiMo M4:**
+  - the tag ruleset is created at 2.4 (after both waits), under a distinct name;
+  - it is deleted first at step 6 and in the abort path, with a check that it is gone;
+  - "from step 6" means step 1, which is now gone.
+- **GLM M5 / MiMo M2:** the table's freeze-time row matches the body ("not documented which").
+- **GLM M6 / MiMo M6:**
+  - the rule says "created from main before the merge";
+  - the worst case is qualified by the old `Decide`;
+  - dispatches of any `auto-release.yml` copy are safe because they are dry runs or refused;
+  - the four paths are listed as complete.
+- **GLM M7:** H7b (c) judges item 4's commit and gives the exact expected line. That commit also
+  touches both workflow files, which are on the allow-list.
+  - **H7's wording:** rejected as stale. Round 8 already reads "so that the range `base`
+    fast-forwards over changes", with no "then".
+- **GLM M8 / MiMo M3:**
+  - the script path is absolute;
+  - `git add`, the target path and `commit.gpgsign=false` are given;
+  - there are five failing variants, one per required string.
+- **GLM M9:** `rm -rf "$STATE"` at the end of step 7 and in the abort path.
+- **GLM M10:** `wait_quiet` is mechanical, and the "When" diff is repeated before the merge.
+- **MiMo M5:** the rule's time scope: it binds from the freeze; earlier hand tags (v0.8.1) were
+  fine.
+- **MiMo M7:** `noted_T` refuses loudly when the file is missing; `note_T` writes atomically.
+- **MiMo observation:** "protect release tags" includes `deletion`, verified through the API by
+  GLM r8.
 
 ## Out of scope
 
