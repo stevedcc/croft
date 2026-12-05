@@ -11,7 +11,7 @@
 #
 # A workflow_dispatch on a branch is the test path: it pushes ONLY <test_tag>-<short sha> (test_tag must be
 # ci-test or start with ci-test-), signs and attests it, and creates no Release and no X.Y or
-# latest tag.
+# latest tag. It moves the branch ci-test-released, never released.
 #
 # The images report the version they were built as (the footer, and X-Croft-Version on
 # /health/live, which the smoke job checks): VERSION=<tag without the v> for a release,
@@ -19,6 +19,26 @@
 #
 # The Dockerfiles cross-publish (SDK stage on $BUILDPLATFORM, `dotnet publish -a $TARGETARCH`,
 # no RUN in the final stage), so the two-platform build needs no QEMU.
+#
+# The release gate (brief 20b, issue #135): what runs when, and what a failure means.
+# - Order: `image` pushes each index by digest only (no tag), `smoke` runs that digest on both
+#   architectures, `tag` tags it, and then `release` (the GitHub Release, tags only) and `base`
+#   (the `released` branch, which production's k8s base follows; `ci-test-released` on the test
+#   path) run.
+# - Nothing is tagged on GHCR, and `released` doesn't move, unless all four smoke legs passed on
+#   that digest in this run (in this or an earlier attempt: a passing leg's marker stays). So a
+#   red smoke ships nothing: Flux deploys tags, and there are none.
+# - A `tag` failure can leave some tags behind (a registry error between two pushes). Each of
+#   them points at the tested, signed digest, because the dry-run pre-check ran before any push.
+# - A failure after `tag` (`release` or `base`) leaves tested, signed images deployed: the run
+#   is red with the release live. Repair it with "Re-run failed jobs".
+# - `tag` is one job for both images, so the window in which croft-api and croft-web differ is
+#   short.
+# - `tag` checks the four smoke markers itself, because a single job can be re-run on its own
+#   and the `needs:` graph alone is then not the gate.
+# - `tag` runs `imagetools create --dry-run` first, so a buildx that would rewrite the index
+#   fails before any tag exists, instead of tagging bytes that were never tested.
+# README "Releases" has the rules for red releases and re-runs.
 name: Release
 
 on:
