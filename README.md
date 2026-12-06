@@ -411,7 +411,7 @@ images to the GitHub Container Registry and creates a GitHub Release for the tag
 
 Each tag is one OCI index with `linux/amd64` and `linux/arm64`, signed with cosign (keyless,
 through the workflow's GitHub OIDC identity), with a SLSA build provenance attestation. The
-Release notes list both digests. Verify an image before you deploy it:
+Release notes list both digests. Verify an image before you deploy it (cosign 3 or later):
 
 ```bash
 cosign verify ghcr.io/stevedcc/croft-api:X.Y.Z \
