@@ -388,6 +388,14 @@ one may be skipped, and its changes ship in the next tag). Running `auto-release
 (inputs `sha`, the full commit SHA, and `dry_run`, which must stay `true`) prints the decision
 and the tag it would create, and tags nothing.
 
+**Auto-release refuses a commit without the release gate.** A release runs the tagged commit's own
+`release.yml`, and one from before the gate tags the images before their smoke tests. So before
+anything else, auto-release checks the judged commit with `.github/scripts/release-gate.sh` (taken
+from the workflow's own commit, since the judged one may predate it); a commit without the gate
+gets "predates the release gate: no release", and its changes ship with the next release of a
+gated commit. The check guards only what auto-release does: hand tags, dispatches and re-runs
+follow the ungated-commit rule below.
+
 To hold a dependency release back: close (or don't merge) the Renovate PR; Renovate automerges
 only patch, digest and pin updates (and dev-only compose image minors) once `ci` is green. To
 stop new releases reaching the cluster whatever is tagged, suspend the site's Flux image update
@@ -402,10 +410,8 @@ images to the GitHub Container Registry and creates a GitHub Release for the tag
 | `ghcr.io/stevedcc/croft-web` | the same |
 
 Each tag is one OCI index with `linux/amd64` and `linux/arm64`, signed with cosign (keyless,
-through the workflow's GitHub OIDC identity), with a SLSA build provenance attestation. Before
-anything is released, each image is started on both architectures (arm64 under QEMU) and must
-answer `/health/live` with the version it was built as (the `X-Croft-Version` header). The
-Release notes list both digests. Verify an image before you deploy it:
+through the workflow's GitHub OIDC identity), with a SLSA build provenance attestation. The
+Release notes list both digests. Verify an image before you deploy it (cosign 3 or later):
 
 ```bash
 cosign verify ghcr.io/stevedcc/croft-api:X.Y.Z \
@@ -414,11 +420,96 @@ cosign verify ghcr.io/stevedcc/croft-api:X.Y.Z \
 gh attestation verify oci://ghcr.io/stevedcc/croft-api:X.Y.Z --repo stevedcc/croft
 ```
 
+**Nothing is tagged before it is tested.** The images are pushed by digest only. Each one is then
+started on both architectures (arm64 under QEMU) and must answer `/health/live` with the version
+it was built as (the `X-Croft-Version` header). No tag (`X.Y.Z`, `X.Y`, `latest`,
+`ci-test-<short sha>`) exists on GHCR until every one of those four smoke legs passed on that
+digest, so Flux deploys nothing from a red run. Only then does the `tag` job tag exactly the
+tested digest, and after it the `released` branch moves (below) and the GitHub Release is created.
+A failure after `tag` (the GitHub Release, or moving `released`) leaves tested, signed images
+deployed: the run is red with the release live; repair it with **Re-run failed jobs**.
+
+A red run leaves an untagged index on GHCR. It is harmless, and there is no clean-up.
+
+**A red release:**
+- Its `vX.Y.Z` git tag stays: the tag ruleset protects it.
+- If the failure was a flake, use **Re-run failed jobs**: smoke runs again, and `tag` tags the
+  same tested digest.
+- **Re-run all jobs** is safe for production too: it rebuilds, and the new digest is smoke-tested
+  again before anything is tagged. But on a run whose GitHub Release already exists, it re-tags
+  `X.Y.Z` to the new digest, and the GitHub Release job then fails (the Release exists), so the
+  run ends red, and the Release body and its bundle assets still name the old digest. Prefer
+  **Re-run failed jobs**.
+- Otherwise, fix it on `main` and release the next patch. `auto-release` counts from the highest
+  git tag, so the red version number is skipped.
+
+**0.7.14, 0.7.15 and 0.7.16 are untested releases.** Their release runs were red (both arm64
+smoke legs), they have no GitHub Release, and they were deployed anyway, because the workflow
+then tagged the images before smoke ran.
+
+**Never, on a commit without the release gate:**
+- create a `v*` tag, whether by `git push` or through the API;
+- dispatch `release.yml`;
+- re-run, in any form, a `release.yml` run.
+
+And never re-run, in any form, an `auto-release.yml` run created from `main` before the release
+gate was merged: run that way, it is the old auto-release.
+
+- **Check a commit** with `bash .github/scripts/release-gate.sh <sha>` from a checkout of `main`.
+  Exit 0 means gated.
+- **Why code can't guard this:** "Each workflow run will use the version of the workflow that is
+  present in the associated commit SHA or Git ref of the event" (GitHub docs, "Workflows").
+  - For a pushed tag, that commit is the "Tip commit pushed to the ref".
+  - For `workflow_dispatch`, it is the "Last commit on the `GITHUB_REF` branch or tag" ("Events
+    that trigger workflows").
+  - A re-run "will also use the same `GITHUB_SHA` (commit SHA) and `GITHUB_REF` (git ref) of the
+    original event" ("Re-running workflows and jobs").
+  - So a re-run of an `auto-release.yml` run from before the gate runs the **old** auto-release,
+    the one at that commit of `main`, which has no gate check. At worst (a Renovate commit that no
+    stable tag contains) it tags its commit and dispatches the old `release.yml` on that tag.
+  - On an ungated commit, every one of these runs the old `release.yml`, which tags before smoke.
+- **Which re-runs are safe:** those whose run executes a gated workflow file:
+  - a `release.yml` run on a gated tag or branch;
+  - an `auto-release.yml` run created from `main` after the gate was merged: its commit is that
+    `main`, which has the gate check;
+  - any `auto-release.yml` dispatch at a ref of `main`, old copies included: a dispatch is always a
+    dry run, and its "Refuse a dispatch that would tag" step exits 1 otherwise. Every copy on
+    `main` has that step; copies on unmerged branches were not checked.
+- **What code does guard:** a **new** `auto-release.yml` run from `workflow_run`, whose commit is
+  the "Last commit on default branch". Every such run is the gated copy, which refuses ungated
+  commits.
+- **So every path that can tag before smoke is one of four:** a hand tag, a `release.yml`
+  dispatch, a `release.yml` re-run (each on an ungated commit), and a re-run of an `auto-release.yml`
+  run from before the gate.
+- **The old runs:** "Re-run all jobs" on, say, v0.7.16's red run (re-runnable for 30 days: "You can
+  re-run a workflow run … up to 30 days after its initial run") would push `0.7.16`, `0.7` and
+  `latest` before its smoke legs again. Flux is unaffected, because its ImagePolicy picks the
+  highest semver tag, but `latest` and `0.7` would land on an untested digest.
+
+A dependency update merged before the release gate never releases by itself (auto-release
+refuses it). It ships with the next release of a gated commit: a maintainer hand-tags `main`'s
+head as the next patch once it is gated.
+
+**The `released` branch.** After the images are tagged, the run moves the branch `released` to the
+release's commit: only for a stable tag, only forward (a fast-forward; an older release that
+finishes after a newer one leaves it alone), and only after it has checked that both images carry
+the release's own tag at the tested digest. Production's k8s base follows `released` from the
+moment the flux repo's `croft` GitRepository points at it. To hold a version, suspend the
+`ImageUpdateAutomation` and pin the GitRepository (`tag: vX.Y.Z`).
+
+**`latest` and `X.Y`** follow whichever release's `tag` job finished last, so two releases running
+at once can leave them on the older version. Flux is unaffected: the ImagePolicy picks the highest
+semver tag, and `released` only moves forward. There is no `concurrency:` group, because a group
+keeps one pending run and would cancel a queued release. The same goes for a late repair:
+"Re-run failed jobs" on release N after N+1 was tagged moves `X.Y` and `latest` back to N,
+silently (they equal N's digest, so the read-back passes).
+
 Running the workflow by hand on a branch (`workflow_dispatch`, input `test_tag`, default
 `ci-test`) is a test build: it pushes only `ci-test-<short sha>` (built as version
-`0.0.0-ci-test.<short sha>`), signs it, and creates no Release and no `X.Y` or `latest` tag. Run
-on a `v*` tag, it is that tag's release; any other tag is refused. Pin a deployment to a version
-or a digest, not to `latest`.
+`0.0.0-ci-test.<short sha>`), and that tag too appears only after its smoke legs passed. It signs
+it, creates no Release and no `X.Y` or `latest` tag, and moves the branch `ci-test-released`,
+never `released`; delete `ci-test-released` after testing. Run on a `v*` tag, it is that tag's
+release; any other tag is refused. Pin a deployment to a version or a digest, not to `latest`.
 
 crawford.dev runs these images (`ghcr.io/stevedcc/croft-*`, since 0.6.9 on 2026-10-24): Flux image
 automation (an `ImagePolicy` of `>=0.6.9`, stable tags only) deploys a new tag within about seven

@@ -6,6 +6,16 @@
 # (highest stable vX.Y.Z + 1 on the patch) and dispatches release.yml on that tag. Anything
 # else is a code change: no release, it waits for a hand-made tag (README "Releases").
 #
+# The release gate (brief 20b, issue #135): a commit whose release.yml lacks the gate (images
+# tagged only after smoke, the `released` branch) is never released, whatever else it is: a
+# release runs the tagged commit's own release.yml, and an old one tags before smoke. The check
+# is .github/scripts/release-gate.sh, taken from this workflow's own commit (the judged commit
+# may predate it), and `Decide` judges it first, so a dry run shows it for any commit. This
+# workflow, triggered by workflow_run, always runs the default branch's copy of itself, so from
+# the gate's merge on every decision is made with this check. README "Releases" has the
+# ungated-commit rule for everything code can't guard (hand tags, release.yml dispatches and
+# re-runs).
+#
 # release.yml is dispatched, not triggered by the tag: a tag pushed with GITHUB_TOKEN starts no
 # push workflow (a GitHub rule), and a dispatch needs no extra secret.
 #
@@ -87,8 +97,36 @@ jobs:
           ref: ${{ env.SHA }}
           persist-credentials: false
 
+      # The script comes from this workflow's own commit: the judged commit may predate it.
+      - name: Check the release gate
+        id: gate
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          git show "$WORKFLOW_SHA:.github/scripts/release-gate.sh" > "$RUNNER_TEMP/release-gate.sh"
+          rc=0
+          reason=$(bash "$RUNNER_TEMP/release-gate.sh" "$SHA") || rc=$?
+          reason=${reason//$'\n'/ }
+          case "$rc" in
+            0) present=true ;;
+            1) present=false ;;
+            *)
+              echo "::error::release-gate.sh could not judge $SHA (exit $rc)${reason:+: $reason}"
+              exit 1
+              ;;
+          esac
+          echo "present=$present"
+          echo "reason=$reason"
+          {
+            echo "present=$present"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Decide
         id: decide
+        env:
+          GATE_PRESENT: ${{ steps.gate.outputs.present }}
+          GATE_REASON: ${{ steps.gate.outputs.reason }}
         run: |
           renovate='29139614+renovate[bot]@users.noreply.github.com'
           # The dependency allow-list: project and SDK pins, NuGet lock files (Renovate rewrites
@@ -110,7 +148,10 @@ jobs:
           done
 
           decision=''
-          if (( ${#files[@]} == 0 )); then
+          # The gate first: a commit without it is never released, whatever else it is.
+          if [[ "$GATE_PRESENT" != 'true' ]]; then
+            decision="commit $sha predates the release gate ($GATE_REASON): no release; its changes ship with the next release of a gated commit"
+          elif (( ${#files[@]} == 0 )); then
             decision='not a dependency-only merge (no files changed): no release'
           elif (( ${#outside[@]} > 0 )); then
             decision="not a dependency-only merge (outside the allow-list: ${outside[*]}): no release"
