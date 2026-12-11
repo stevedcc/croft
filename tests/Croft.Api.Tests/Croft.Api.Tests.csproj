@@ -33,8 +33,8 @@
          MTP v2 MSBuild targets, which refuse `dotnet test`'s VSTest mode on SDK 10 and later
          ("Testing with VSTest target is no longer supported"). This repository runs every
          suite through VSTest (xunit.runner.visualstudio, the default VSTestTestCaseFilter). -->
-    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
 
   <!-- Brief 12a: the anonymised platform answers (copies of docs/briefs/12a-fixtures) the social tests build their cases from. -->
