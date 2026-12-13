@@ -313,8 +313,8 @@
       },
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
+        "resolved": "11.0.1",
+        "contentHash": "FC0dFwWQH1P+oaCaHLT0pBYqzkHxEK0O7Ad1faVKx480/BFVw1t3a7q5pmWPVH/DqOsV8F+G+/BViy4oisbTAg=="
       },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
@@ -988,6 +988,7 @@
           "Markdig": "[1.6.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[11.0.0, )",
           "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[11.0.0, )",
+          "Microsoft.Bcl.Cryptography": "[11.0.1, )",
           "Microsoft.Extensions.Http.Resilience": "[11.0.1, )",
           "MudBlazor": "[9.14.0, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[11.0.0, )"

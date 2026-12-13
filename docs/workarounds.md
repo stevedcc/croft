@@ -492,6 +492,13 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `HeadRequestTests` (status, Content-Type, CSP and `Cache-Control` equal to the GET's, no body, on `/`, a post, `/robots.txt`, `/feed.xml`, `/sitemap.xml`, `/health/live`; a HEAD before a GET leaves the GET the full page).
 - **Upgrade check:** if routing or `MapGet` starts to answer HEAD for GET endpoints by itself, remove the middleware and run `HeadRequestTests`. **Re-checked on 11.0 RC 2 (16a):** still needed: with `HeadRequestMiddleware` removed, every `HeadRequestTests` case fails on 11.0 RC 2 (routing still matches GET endpoints only).
 
+### W-107: `Microsoft.Bcl.Cryptography` pinned past the version IdentityModel asks for
+
+- **Library:** `Microsoft.IdentityModel.Tokens` (8.19.2 here, and still 8.25.0, the latest on 2026-12-13) depends on `Microsoft.Bcl.Cryptography` 10.0.2, which is covered by GHSA-jhxf-6qff-p2jg (CVE-2026-128145, denial of service, high; affects 10.0.0 to 10.0.15 and 11.0.0). NuGet audit reports it as NU1903, and `TreatWarningsAsErrors` makes the restore fail.
+- **Our code:** a direct `PackageReference` to `Microsoft.Bcl.Cryptography` 11.0.1 in `src/Croft.Api/Croft.Api.csproj` and `src/Croft.Web/Croft.Web.csproj` (the test projects get it through their project references).
+- **Fails without it:** `CI=true dotnet restore Croft.slnx` stops with NU1903.
+- **Upgrade check:** when `Microsoft.IdentityModel.Tokens` depends on 10.0.16, 11.0.1 or later, remove the two references, regenerate the lock files and run that restore.
+
 ## Tier C: values tuned from measurements; re-measure on an upgrade
 
 ### W-052: Circuit retention (20 circuits, 60 s)
