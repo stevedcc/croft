@@ -4,9 +4,9 @@
     "net11.0": {
       "AngleSharp": {
         "type": "Direct",
-        "requested": "[1.11.0, )",
-        "resolved": "1.11.0",
-        "contentHash": "1wEWfvt74q9RNAgWYLC9lfS1rT/CNfFw2rvjLJTaZEKRJ3qf35iTbwjH15VTQDwv48CjekHQIcVbxuD/GSiWcQ=="
+        "requested": "[1.11.1, )",
+        "resolved": "1.11.1",
+        "contentHash": "BskcFc5NYE33WUoUQyL3xOimeaWRlkV7pSdEfgVal20l9qoS/L1dwDBxug9nGVzWk7FF68HPtHWD6XgjrK1x3w=="
       },
       "Markdig": {
         "type": "Direct",
@@ -83,19 +83,19 @@
       },
       "SkiaSharp": {
         "type": "Direct",
-        "requested": "[4.158.0, )",
-        "resolved": "4.158.0",
-        "contentHash": "EcQW2hYO9N23HaU3JbuqLJOsowxt9uJBBTUvQK9hNvs+sJOz17IBE6gpd5L8R6RcbvalbuRtI4WslZSfS/edVQ==",
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "8vtRQYuOVdK9PzZ4R9bdyc9JCDclakO1JmMMSR90ODDaLnPRd1+7R3nAjCNWMIBJfsmPZ9hJNK356o3TETE6RQ==",
         "dependencies": {
-          "SkiaSharp.NativeAssets.Win32": "4.158.0",
-          "SkiaSharp.NativeAssets.macOS": "4.158.0"
+          "SkiaSharp.NativeAssets.Win32": "4.159.0",
+          "SkiaSharp.NativeAssets.macOS": "4.159.0"
         }
       },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "Direct",
-        "requested": "[4.158.0, )",
-        "resolved": "4.158.0",
-        "contentHash": "LKlvs3hQ5i3YlrWnXZEbDaC45BmglLDCH5CQJ3CeAzRiYmrAzw9+86yykh2yrLiKtRhVhdEgcmb+E8b8yRHksQ=="
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "TNJ8884ReQvhX9AYsCOLcxRfxBBLjKvHeCZk45yyudADP4yNZ3eEyAktjcDc4jZU2inb8YLxfXRqInm3bCNo7g=="
       },
       "Humanizer.Core": {
         "type": "Transitive",
@@ -353,39 +353,39 @@
       },
       "OpenTelemetry": {
         "type": "Transitive",
-        "resolved": "1.21.0",
-        "contentHash": "ynAzNO/ebDTPxARbz4z/HgL8azMk/iDk4GXFuIRQ6krr1+a5QMC4eoiXRl+e7COd+3RLyL/yTuE6bevwqbv4Bw==",
+        "resolved": "1.22.0",
+        "contentHash": "2If8d0CrCh4QP8xyYCt5vqP/fgtNB6aTAbT/nmsCO05YrP0WTMY1rSSE/BoQR52O3c7cwIPuTb85XQzvHrgtDw==",
         "dependencies": {
-          "OpenTelemetry.Api.ProviderBuilderExtensions": "1.21.0"
+          "OpenTelemetry.Api.ProviderBuilderExtensions": "1.22.0"
         }
       },
       "OpenTelemetry.Api": {
         "type": "Transitive",
-        "resolved": "1.21.0",
-        "contentHash": "KptD6ThegQORUzwot75zW2AUH6IDyKXH1R2yhovJPYfrzqSgHQidMfVfKLjaYEnJa5ySQgQm0RjuM6X+TCJ9yw=="
+        "resolved": "1.22.0",
+        "contentHash": "jwdJu1EkhXpWXtWGrCXR+/pfp0LgmDnuozKYBrf4qzq89ZMTcCLArMRV0AaNipOv418bSJPIxZlN7fNYNSMQVw=="
       },
       "OpenTelemetry.Api.ProviderBuilderExtensions": {
         "type": "Transitive",
-        "resolved": "1.21.0",
-        "contentHash": "ZcBCBTGbzjj8Y+9UnZKbSjnRyKc2ub2IvvU68fFHKmyKzTS4hU+4/f0PO1GoIf7FTYLKTyw+l/EwLL/PPIDkxg==",
+        "resolved": "1.22.0",
+        "contentHash": "pHPXlxF2+beanv9Nvt0YwxLxWNojQ22wiPnXFbd0MG3QyV8sw5V0TdiFdRySobaAu1X2i5m89+TMCx9zQ/EeVA==",
         "dependencies": {
-          "OpenTelemetry.Api": "1.21.0"
+          "OpenTelemetry.Api": "1.22.0"
         }
       },
       "OpenTelemetry.Exporter.OpenTelemetryProtocol": {
         "type": "Transitive",
-        "resolved": "1.21.0",
-        "contentHash": "Xo/3lqiZhv+an00t5N9Jxt3U2vIOcY6/bu0wo5LiQrrRIwd/8dv9FdlIVB3k3ypiyG1VkbCXhWH1tiC48HQS4w==",
+        "resolved": "1.22.0",
+        "contentHash": "sSj6QVRBSBfpMJXjJFJRJPr42YInUSXJz2jyFqTpVwM1EOdwOwxblFOoXqqyZYgyxd8FDwShhmarBbLeW1nyxw==",
         "dependencies": {
-          "OpenTelemetry": "1.21.0"
+          "OpenTelemetry": "1.22.0"
         }
       },
       "OpenTelemetry.Extensions.Hosting": {
         "type": "Transitive",
-        "resolved": "1.21.0",
-        "contentHash": "+cOZFDBLktHT8V/aUb2SXQVFNP5JrcX/F24TgHcbD2kd4SFcKlBMChYeU/K+Tg3nuL+4HAS7dcR7Y2+tcSnFbQ==",
+        "resolved": "1.22.0",
+        "contentHash": "carHs4AXV6LbGN0R72tV3nEuwGCg5E4oxfPLbroijAF2CXq2+aXnmJG85/9sV78s3vW+Dc3x85zdwlQbJ9TWXg==",
         "dependencies": {
-          "OpenTelemetry": "1.21.0"
+          "OpenTelemetry": "1.22.0"
         }
       },
       "OpenTelemetry.Instrumentation.AspNetCore": {
@@ -435,13 +435,13 @@
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
-        "resolved": "4.158.0",
-        "contentHash": "KldVRYCbwIQtAfUyGGKnkPeGYZohvRikZI0sHe9f4QxN0LtKqn70j4GB4diEVcfpO5/Tt3+H/aIqUCZ1wRgTdg=="
+        "resolved": "4.159.0",
+        "contentHash": "s3n/xJPxbEFISW9bd+MJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
       },
       "SkiaSharp.NativeAssets.Win32": {
         "type": "Transitive",
-        "resolved": "4.158.0",
-        "contentHash": "7+7mqPOFD8oINjuVHS358PpOX2yERNnBZbQDFhPeHxEYLpOmMEaO+k7XzKdhPEUiPRZtLvf3RmG1xJRaAaEUZw=="
+        "resolved": "4.159.0",
+        "contentHash": "CaXGpYyLv7z3NDnZXmT2p+NeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE+IyobGHG3TzsA=="
       },
       "System.CodeDom": {
         "type": "Transitive",
@@ -511,8 +511,8 @@
           "Markdig": "[1.6.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[11.0.0, )",
           "Npgsql.OpenTelemetry": "[11.0.0, )",
-          "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
-          "OpenTelemetry.Extensions.Hosting": "[1.21.0, )",
+          "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.22.0, )",
+          "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.21.0, )",
           "OpenTelemetry.Instrumentation.Http": "[1.21.0, )",
           "OpenTelemetry.Instrumentation.Runtime": "[1.21.0, )"
