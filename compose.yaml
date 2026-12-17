@@ -2,7 +2,7 @@ services:
   postgres:
     # Fully qualified: Podman's enforcing short-name mode cannot ask which registry without a TTY,
     # so `docker compose up -d` from a script failed whenever the pinned digest had to be pulled.
-    image: docker.io/library/postgres:18-alpine@sha256:87009bc01b161292f16a51068cd9513d328976f61ce71975f9eb3ecb9b7961d4
+    image: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: blog
       POSTGRES_PASSWORD: blog
