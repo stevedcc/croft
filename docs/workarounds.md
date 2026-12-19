@@ -654,8 +654,8 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 
 ### W-074: `MudPopoverProvider` and focus in bUnit autocomplete tests
 
-- **Library:** MudBlazor renders dropdowns through `MudPopoverProvider`, and `MudAutocomplete` searches on focus.
-- **Our code:** `PostEditorFormTests` add the provider to the tree and trigger `onfocus`.
+- **Library:** MudBlazor renders dropdowns through `MudPopoverProvider`, and `MudAutocomplete` opens its list on typing or a click, not on focus (since MudBlazor 9.15).
+- **Our code:** `PostEditorFormTests` add the provider to the tree and type a letter into the input to open the list.
 - **Fails without it:** the tests themselves.
 - **Upgrade check:** re-run after a MudBlazor upgrade. **Re-checked on 11.0 RC 2 (16a):** MudBlazor 9.11 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
 

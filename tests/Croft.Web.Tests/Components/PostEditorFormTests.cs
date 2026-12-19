@@ -77,7 +77,7 @@ public class PostEditorFormTests : BlogBunitContext
             .Select(n => new CategoryDto(Guid.CreateVersion7(), $"Category {n:00}", $"category-{n:00}", null, 0))
             .ToList();
 
-        // WORKAROUND(W-074, MudBlazor): dropdowns render through MudPopoverProvider and MudAutocomplete searches on focus
+        // WORKAROUND(W-074, MudBlazor): dropdowns render through MudPopoverProvider and MudAutocomplete opens on typing, not on focus
         // MudBlazor renders dropdowns through the popover provider (MainLayout renders one in
         // the app), so the test tree needs it too for the options to have a home.
         var cut = Render(builder =>
@@ -92,11 +92,11 @@ public class PostEditorFormTests : BlogBunitContext
             builder.CloseComponent();
         });
 
-        // Open the picker the way the browser does (a click focuses the input; the search runs
-        // on focus) and wait for the search's matches to render.
+        // Open the picker the way the browser does (typing a letter opens the list and runs
+        // the search) and wait for the search's matches to render.
         var autocomplete = cut.FindComponent<MudAutocomplete<CategoryDto>>();
         await cut.InvokeAsync(() =>
-            autocomplete.Find("input").TriggerEventAsync("onfocus", new FocusEventArgs()));
+            autocomplete.Find("input").InputAsync(new ChangeEventArgs { Value = "T" }));
         // END WORKAROUND(W-074)
 
         await cut.WaitForAssertionAsync(() =>
@@ -130,7 +130,7 @@ public class PostEditorFormTests : BlogBunitContext
         var categories = new List<CategoryDto>
             { new(Guid.CreateVersion7(), "Tech", "tech", "Landscape", 3) };
 
-        // WORKAROUND(W-074, MudBlazor): dropdowns render through MudPopoverProvider and MudAutocomplete searches on focus
+        // WORKAROUND(W-074, MudBlazor): dropdowns render through MudPopoverProvider and MudAutocomplete opens on typing, not on focus
         // MudBlazor renders dropdowns through the popover provider (MainLayout renders one in
         // the app), so the test tree needs it too for the options to have a home.
         var cut = Render(builder =>
@@ -145,11 +145,11 @@ public class PostEditorFormTests : BlogBunitContext
             builder.CloseComponent();
         });
 
-        // Open the picker the way the browser does (a click focuses the input; the search runs
-        // on focus) and wait for the search's match to render.
+        // Open the picker the way the browser does (typing a letter opens the list and runs
+        // the search) and wait for the search's match to render.
         var autocomplete = cut.FindComponent<MudAutocomplete<CategoryDto>>();
         await cut.InvokeAsync(() =>
-            autocomplete.Find("input").TriggerEventAsync("onfocus", new FocusEventArgs()));
+            autocomplete.Find("input").InputAsync(new ChangeEventArgs { Value = "T" }));
         // END WORKAROUND(W-074)
 
         await cut.WaitForAssertionAsync(() =>
