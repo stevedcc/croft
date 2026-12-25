@@ -47,9 +47,9 @@ as `ReadyToRun` is):
 | Fingerprint | differs from the same build with the step off; the fingerprinted URL's `ETag` is the quoted base64 SHA-256 of its identity body; `.br` and `.gz` both decompress to that body |
 | Untouched | the ETags of `MudBlazor.min.css` and `highlight-theme.css` are the same with the step on and off |
 | Image | in the `Container` category: the two stylesheets inside the built Web image are the minified ones |
-| Incremental | a second build rewrites nothing; an edited `.razor.css` changes the bundle |
+| Incremental | on a copy of the tree: a second publish does not rewrite the two files or their `.br`/`.gz`; an added declaration in a `.razor.css` changes the bundle |
 | "Not one declaration lost" | parse source and output with a real CSS parser (or Chromium's CSSOM through Playwright) and compare the normalised rules in order; the case most likely to go wrong is `@container` and `:has()` rules |
-| Published app | the **published Release output** is run (not `start-local.sh`, which runs Debug), on one of your instances' ports, and stopped by the test or script that started it: home, a post and a staff page load with every stylesheet 200 and no console or CSP error |
+| Published app | the **published Release output** is run (not `start-local.sh`, which runs Debug), on one of your instances' ports, from its publish folder, with `ASPNETCORE_ENVIRONMENT=Development` (the mock IdP is plain http, which Production refuses: don't change that check) and the environment `start-local.sh` passes, and stopped by the test or script that started it: home, a post and a staff page load with every stylesheet 200 and no console or CSP error |
 
 Break-it-once: turn the step off, and the size row must fail.
 
