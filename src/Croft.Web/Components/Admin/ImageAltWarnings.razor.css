@@ -1,0 +1,36 @@
+/* The colours of the editor's over-limit line. */
+.md-alt {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 10px;
+    border: 1px solid var(--primary);
+    border-radius: 6px;
+    background: var(--primary-container);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.md-alt__line {
+    margin: 0;
+}
+
+.md-alt__line ::deep .md-alt__icon {
+    margin-right: 6px;
+    vertical-align: text-bottom;
+}
+
+/* Out of flow (no space, the flex gap included) but still rendered. After the rules above: it must win. */
+.md-alt--empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

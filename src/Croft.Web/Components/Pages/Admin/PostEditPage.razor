@@ -49,7 +49,7 @@
         {
             <DraftRestorePrompt FromLocalTime="@_restore.LocalTime" OnRestore="RestoreDraft" OnDiscard="DiscardDraftAsync" />
         }
-        <PostEditorForm @ref="_form" Model="_model" TagSuggestions="_tagSuggestions" IsPage="IsPage"
+        <PostEditorForm @ref="_form" Model="_model" ImageAlt="ImageAlt" TagSuggestions="_tagSuggestions" IsPage="IsPage"
                         DraftKey="@DraftKey" SavedStamp="@_savedStamp"
                         OnTagSuggestionsRequested="LoadTagSuggestionsAsync" CategorySearch="SearchCategoriesAsync"
                         Status="_status" SavedAt="_savedAt" Announcement="@_announcement" Slug="@_post?.Slug" OnModelChanged="ModelChangedAsync"
@@ -1033,6 +1033,27 @@
             }
 
             return _rendered;
+        }
+    }
+
+    private ImageAltReport _imageAlt = ImageAltReport.None;
+    private string? _imageAltCheckedFor;
+
+    // The alt text warnings follow the Preview's debounce: the text is parsed when it differs from the one
+    // last checked and no typing burst is in progress, never per keystroke. Separate from Rendered, which
+    // nothing reads while another tab than the Preview is shown.
+    private ImageAltReport ImageAlt
+    {
+        get
+        {
+            if (_imageAltCheckedFor is null
+                || (!_previewPending && !string.Equals(_imageAltCheckedFor, _model.MarkdownContent, StringComparison.Ordinal)))
+            {
+                _imageAltCheckedFor = _model.MarkdownContent;
+                _imageAlt = ImageAltText.Check(_imageAltCheckedFor);
+            }
+
+            return _imageAlt;
         }
     }
 

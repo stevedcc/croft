@@ -1,0 +1,23 @@
+@using Croft.Web.Services
+
+@* The editor's alt text warnings (issue #176): a warning, never a block. One line per kind. The counts are
+   each in a status region that is always in the page (a region that arrives with its text is not announced);
+   the line numbers sit outside it, so typing above an image does not announce it again. With nothing to say
+   the lines are out of flow, not hidden, which would take the regions out of the accessibility tree. *@
+<div class="md-alt @(Report == ImageAltReport.None ? "md-alt--empty" : null)">
+    @Line(Report.NeedsDescription)
+    @Line(Report.NoDescription)
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ImageAltReport Report { get; set; } = default!;
+
+    private RenderFragment Line(ImageAltWarning warning) =>
+        @<p class="md-alt__line @(warning == ImageAltWarning.None ? "md-alt--empty" : null)">
+            @if (warning != ImageAltWarning.None)
+            {
+                <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" Class="md-alt__icon" />
+            }
+            <span role="status">@warning.Count</span><span>@warning.Detail</span>
+        </p>;
+}

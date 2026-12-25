@@ -193,6 +193,7 @@
     }
 
     <MarkdownEditor @ref="_markdown" @bind-Value="Model.MarkdownContent" @bind-Value:after="ModelChangedAsync"
+                    ImageAlt="ImageAlt"
                     OnInsertImageRequested="OnInsertImageRequested"
                     OnInsertFromLibraryRequested="OnInsertFromLibraryRequested" />
 </div>
@@ -217,6 +218,9 @@
 
     /// <summary>The page's server-side category search behind the picker (bounded results).</summary>
     [Parameter] public Func<string, CancellationToken, Task<IEnumerable<CategoryDto>>>? CategorySearch { get; set; }
+
+    /// <summary>The warnings about the images' alt text, shown under the Markdown box.</summary>
+    [Parameter] public ImageAltReport ImageAlt { get; set; } = ImageAltReport.None;
 
     /// <summary>Raised with the tag entry's text so the page can refresh <see cref="TagSuggestions"/>.</summary>
     [Parameter] public EventCallback<string> OnTagSuggestionsRequested { get; set; }
