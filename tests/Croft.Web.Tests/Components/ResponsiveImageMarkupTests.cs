@@ -29,11 +29,11 @@ public class ResponsiveImageMarkupTests : BlogBunitContext
 
     [Theory]
     [InlineData(ImageSurface.FeaturedCard,
-        "(max-width: 959.98px) max(100vw - 32px, min(75vw - 24px, 420px) * 2.3301), max(min(100vw - 56px, 1280px), 420px * 2.3301)", null, "high")]
+        "(max-width: 959.98px) max(100vw - 32px, min(75vw - 24px, 420px) * 2.3301), max(min(100vw - 56px, clamp(1280px, 1280px + (100vw - 1440px) * 3 / 14, 1520px)), 420px * 2.3301)", null, "high")]
     [InlineData(ImageSurface.ListCard,
         "(max-width: 959.98px) max(34vw, 240px * 2.3301), max(min(34vw, 436px), 190px * 2.3301)", null, null)]
     [InlineData(ImageSurface.PostHero,
-        "(max-width: 959.98px) max(100vw - 32px, 300px * 2.3301), max(min(100vw - 56px, 1280px), 400px * 2.3301)", null, "high")]
+        "(max-width: 959.98px) max(100vw - 32px, 300px * 2.3301), max(min(100vw - 56px, clamp(1280px, 1280px + (100vw - 1440px) * 3 / 14, 1520px)), 400px * 2.3301)", null, "high")]
     [InlineData(ImageSurface.RelatedThumbnail,
         "(max-width: 959.98px) max(100vw - 32px, (56.25vw - 18px) * 2.3301), max(270px, 152px * 2.3301)", "lazy", null)]
     public void EachBannerSurface_OffersTheVariants_WithItsOwnSizes(ImageSurface surface, string sizes, string? loading, string? priority)
@@ -125,7 +125,7 @@ public class ResponsiveImageMarkupTests : BlogBunitContext
         {
             img.GetAttribute("src").Should().Be(ChartUrl);
             img.GetAttribute("srcset").Should().Be($"{ChartUrl}/320.webp 320w, {ChartUrl}/640.webp 640w, {ChartUrl} 1000w");
-            img.GetAttribute("sizes").Should().Be("(max-width: 959.98px) min(100vw - 32px, 1000px), min(100vw - 56px, 800px, 1000px)");
+            img.GetAttribute("sizes").Should().Be("(max-width: 959.98px) min(100vw - 32px, 1000px), min(100vw - 56px, clamp(800px, 800px + (100vw - 1440px) * 3 / 20, 968px), 1000px)");
             img.GetAttribute("width").Should().Be("1000");
             img.GetAttribute("height").Should().Be("500");
             img.GetAttribute("loading").Should().Be("lazy");

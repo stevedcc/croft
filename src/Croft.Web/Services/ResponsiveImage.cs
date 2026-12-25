@@ -40,6 +40,11 @@ public static class ResponsiveImage
         return new(string.Join(", ", candidates), SizesFor(surface, sizes), sizes.Width, sizes.Height, loading, priority);
     }
 
+    // The caps of the content and reading columns in px. They are in rem, and the root font grows from 16 px at 1440 px wide to
+    // 19 px at 2560 px (app.css), which sizes cannot follow: rem there is always the browser's own 16 px.
+    private const string ContentCap = "clamp(1280px, 1280px + (100vw - 1440px) * 3 / 14, 1520px)";
+    private const string ReadingCap = "clamp(800px, 800px + (100vw - 1440px) * 3 / 20, 968px)";
+
     /// <summary>The CSS widths per surface, from the layout's CSS. A banner is cropped to its box, so it needs the box's height
     /// times its own ratio when that is more than the box's width.</summary>
     private static string SizesFor(ImageSurface surface, ImageSizesDto sizes)
@@ -48,11 +53,11 @@ public static class ResponsiveImage
         var w = sizes.Width.ToString(CultureInfo.InvariantCulture);
         return surface switch
         {
-            ImageSurface.FeaturedCard => $"(max-width: 959.98px) max(100vw - 32px, min(75vw - 24px, 420px) * {r}), max(min(100vw - 56px, 1280px), 420px * {r})",
+            ImageSurface.FeaturedCard => $"(max-width: 959.98px) max(100vw - 32px, min(75vw - 24px, 420px) * {r}), max(min(100vw - 56px, {ContentCap}), 420px * {r})",
             ImageSurface.ListCard => $"(max-width: 959.98px) max(34vw, 240px * {r}), max(min(34vw, 436px), 190px * {r})",
-            ImageSurface.PostHero => $"(max-width: 959.98px) max(100vw - 32px, 300px * {r}), max(min(100vw - 56px, 1280px), 400px * {r})",
+            ImageSurface.PostHero => $"(max-width: 959.98px) max(100vw - 32px, 300px * {r}), max(min(100vw - 56px, {ContentCap}), 400px * {r})",
             ImageSurface.RelatedThumbnail => $"(max-width: 959.98px) max(100vw - 32px, (56.25vw - 18px) * {r}), max(270px, 152px * {r})",
-            ImageSurface.Body => $"(max-width: 959.98px) min(100vw - 32px, {w}px), min(100vw - 56px, 800px, {w}px)",
+            ImageSurface.Body => $"(max-width: 959.98px) min(100vw - 32px, {w}px), min(100vw - 56px, {ReadingCap}, {w}px)",
             _ => throw new ArgumentOutOfRangeException(nameof(surface)),
         };
     }
