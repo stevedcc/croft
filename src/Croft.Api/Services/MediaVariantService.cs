@@ -1,0 +1,228 @@
+using Croft.Api.Data;
+using Croft.Api.Models;
+using Croft.Shared;
+using Microsoft.EntityFrameworkCore;
+using SkiaSharp;
+
+namespace Croft.Api.Services;
+
+/// <summary>
+/// Makes the smaller WebP copies of uploaded images (brief 22a): at start, when an upload nudges it and every five minutes it
+/// works through the assets with no <see cref="MediaAsset.VariantsProcessedAt"/>, oldest first. That is both the backfill of
+/// existing images and the normal path; the upload request does not wait for it.
+/// <para>
+/// One asset at a time per instance and one variant alive at a time, because of the memory a decoded image takes. An asset
+/// is claimed under the job lock, and the attempt is committed before anything is decoded, so an image that kills the
+/// process (out of memory, a native crash) is tried at most three times. A process killed between writing the files and
+/// saving the rows leaves unreferenced files behind.
+/// </para>
+/// </summary>
+public sealed partial class MediaVariantService(
+    IServiceScopeFactory scopeFactory,
+    ILogger<MediaVariantService> logger,
+    TimeProvider time,
+    IFileStorage storage,
+    IMediaVariantWakeup wakeup,
+    ICacheNotifier cacheNotifier) : BackgroundService
+{
+    public static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(5);
+
+    /// <summary>A claim older than this is abandoned: the instance that made it died.</summary>
+    private static readonly TimeSpan ClaimTimeout = TimeSpan.FromMinutes(10);
+
+    private const int MaxAttempts = 3;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            // Captured before the tick: an upload during the tick completes it, so the sleep ends at once.
+            var nextWake = wakeup.Next;
+
+            try
+            {
+                await ProcessPendingAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogTickFailed(logger, ex);
+            }
+
+            using var sleep = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var timer = Task.Delay(TickInterval, time, sleep.Token);
+            var completed = await Task.WhenAny(timer, nextWake);
+            sleep.Cancel();
+            await completed;
+        }
+    }
+
+    /// <summary>Makes the variants of every asset that is due, oldest first.</summary>
+    public async Task ProcessPendingAsync(CancellationToken ct = default)
+    {
+        while (await ClaimAsync(ct) is { } claimed)
+        {
+            try
+            {
+                await ProcessAsync(claimed.Id, claimed.FilePath, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The claim stays: the asset is taken again when it runs out, at most MaxAttempts times in all.
+                LogAssetFailed(logger, claimed.Id, ex.GetType().Name);
+            }
+        }
+    }
+
+    private sealed record Claim(Guid Id, string FilePath);
+
+    private sealed record Variant(int Width, int Height, string FilePath);
+
+    private async Task<Claim?> ClaimAsync(CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+        var now = time.GetUtcNow().UtcDateTime;
+        var abandoned = now - ClaimTimeout;
+        Claim? claim = null;
+
+        // Nothing is claimed while another instance holds the lock; it claims the next asset itself.
+        await BackgroundJobLock.TryRunAsync(db, BackgroundJobIds.MediaVariants, async token =>
+        {
+            var asset = await db.MediaAssets
+                .Where(a => a.VariantsProcessedAt == null
+                    && a.VariantAttempts < MaxAttempts
+                    && (a.VariantsClaimedAt == null || a.VariantsClaimedAt < abandoned))
+                .OrderBy(a => a.UploadedAt)
+                .ThenBy(a => a.Id)
+                .FirstOrDefaultAsync(token);
+            if (asset is null)
+                return;
+
+            asset.VariantsClaimedAt = now;
+            asset.VariantAttempts++;
+            await db.SaveChangesAsync(token);
+            claim = new Claim(asset.Id, asset.FilePath);
+        }, ct);
+
+        return claim;
+    }
+
+    private async Task ProcessAsync(Guid id, string filePath, CancellationToken ct)
+    {
+        Stream original;
+        try
+        {
+            original = storage.OpenRead(filePath);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Gone for good (a lost volume, a manual delete): nothing to retry.
+            await SaveAsync(id, null, [], ct);
+            return;
+        }
+
+        byte[] bytes;
+        await using (original)
+        {
+            using var buffer = new MemoryStream();
+            await original.CopyToAsync(buffer, ct);
+            bytes = buffer.ToArray();
+        }
+
+        using var data = SKData.CreateCopy(bytes);
+        var header = await OnDedicatedThreadAsync(() => ImageVariants.ReadHeader(data));
+
+        List<Variant> written = [];
+        var saved = false;
+        try
+        {
+            if (header is { Eligible: true })
+                await WriteVariantsAsync(id, data, bytes.Length, header, written, ct);
+
+            saved = await SaveAsync(id, header, written, ct);
+        }
+        finally
+        {
+            // The asset was deleted meanwhile, or nothing could be saved: the files are nobody's.
+            if (!saved)
+                DeleteFiles(id, written);
+        }
+    }
+
+    private async Task WriteVariantsAsync(
+        Guid id, SKData data, int originalLength, ImageHeader header, List<Variant> written, CancellationToken ct)
+    {
+        using var source = await OnDedicatedThreadAsync(() => ImageVariants.Decode(data));
+        if (source is null)
+            return;
+
+        foreach (var size in ImageVariants.Targets(header.Width, header.Height))
+        {
+            ct.ThrowIfCancellationRequested();
+            var encoded = await OnDedicatedThreadAsync(() =>
+            {
+                using var bitmap = ImageVariants.Resize(source, size);
+                return ImageVariants.Encode(bitmap, header.Format);
+            });
+
+            // A copy that saves nothing is not worth offering.
+            if (encoded.Length >= originalLength)
+                continue;
+
+            var path = await storage.SaveAsync(new MemoryStream(encoded), $"{size.Width}.webp", "image/webp", $"variants/{id:N}", ct);
+            written.Add(new Variant(size.Width, size.Height, path));
+        }
+    }
+
+    /// <summary>Skia's calls are synchronous and can take seconds: they get a thread of their own, not one of the pool's.</summary>
+    private static Task<T> OnDedicatedThreadAsync<T>(Func<T> work) =>
+        Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>Records the outcome; false when there is nothing to record it on (deleted, or another instance finished it).</summary>
+    private async Task<bool> SaveAsync(Guid id, ImageHeader? header, IReadOnlyList<Variant> variants, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // Locked, like the delete paths lock it: either the delete sees the variants or this finds no asset.
+        var assets = await db.MediaAssets.FromSql($"""SELECT * FROM "MediaAssets" WHERE "Id" = {id} FOR UPDATE""").ToListAsync(ct);
+        if (assets is not [{ VariantsProcessedAt: null } asset])
+            return false;
+
+        asset.Width = header?.Width;
+        asset.Height = header?.Height;
+        asset.VariantsProcessedAt = time.GetUtcNow().UtcDateTime;
+        db.MediaVariants.AddRange(variants.Select(v => new MediaVariant { MediaAssetId = id, Width = v.Width, Height = v.Height, FilePath = v.FilePath }));
+
+        // The sizes travel inside post DTOs, so every cached read is stale now.
+        await cacheNotifier.SaveAndNotifyAsync(db, CacheGroup.All, ct);
+        await transaction.CommitAsync(CancellationToken.None);
+        await cacheNotifier.InvalidateLocalAsync(CacheGroup.All);
+        return true;
+    }
+
+    private void DeleteFiles(Guid id, IEnumerable<Variant> variants)
+    {
+        foreach (var variant in variants)
+        {
+            try
+            {
+                storage.Delete(variant.FilePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogFailedToDeleteVariant(logger, ex, variant.FilePath, id);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The media variant service failed.")]
+    private static partial void LogTickFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No variants for media asset {AssetId}: {ExceptionType}")]
+    private static partial void LogAssetFailed(ILogger logger, Guid assetId, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to delete variant file {FilePath} of media asset {AssetId}")]
+    private static partial void LogFailedToDeleteVariant(ILogger logger, Exception exception, string filePath, Guid assetId);
+}

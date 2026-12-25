@@ -277,7 +277,9 @@ public class MediaControllerTests(PostgresDatabaseFixture fixture)
     [Fact]
     public async Task DeletePost_WithPostSpecificAsset_RemovesFileFromStorage()
     {
-        await using var factory = CreateFactoryAsync();
+        // No hosted services: the variants are made by the explicit call below, not by the background loop at the same time.
+        await using var factory = new BlogApiFactory(fixture.ConnectionString, NewStoragePath(),
+            configureServices: services => services.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>());
         var admin = factory.CreateClient().WithRole("Admin");
 
         // Create a post
@@ -285,10 +287,11 @@ public class MediaControllerTests(PostgresDatabaseFixture fixture)
         postResponse.EnsureSuccessStatusCode();
         var post = await postResponse.Content.ReadFromJsonAsync<PostDto>();
 
-        // Upload a post-specific asset
+        // Upload a post-specific asset, wide enough to get variants
+        using var photo = VariantImages.Photo(700, 200);
         var content = new MultipartFormDataContent
         {
-            { CreatePngContent(), "file", "asset.png" },
+            { new ByteArrayContent(VariantImages.Png(photo)), "file", "asset.png" },
             { new StringContent(post!.Id.ToString()), "postId" },
             { new StringContent("PostSpecific"), "scope" }
         };
@@ -301,6 +304,9 @@ public class MediaControllerTests(PostgresDatabaseFixture fixture)
         var storagePath = GetStoragePath(factory);
         var filePath = Path.Combine(storagePath, assetDb!.FilePath);
         File.Exists(filePath).Should().BeTrue("file should exist after upload");
+        await factory.Services.GetRequiredService<MediaVariantService>().ProcessPendingAsync();
+        var variantFolder = Path.Combine(storagePath, "variants", asset.Id.ToString("N"));
+        Directory.GetFiles(variantFolder).Should().HaveCount(2);
 
         // Delete the post
         var delete = await admin.DeleteAsync($"/api/posts/{post.Id}");
@@ -308,6 +314,10 @@ public class MediaControllerTests(PostgresDatabaseFixture fixture)
 
         // File should be removed from storage
         File.Exists(filePath).Should().BeFalse("file should be removed when post is deleted");
+        Directory.GetFiles(variantFolder).Should().BeEmpty("the variants go with it");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<Croft.Api.Data.BlogDbContext>();
+        (await db.MediaVariants.CountAsync(v => v.MediaAssetId == asset.Id)).Should().Be(0);
     }
 
     [Fact]

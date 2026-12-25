@@ -559,16 +559,24 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // The post's media rows are deleted with it. Locked first, as MediaVariantService locks one before it saves its
+        // variants: either this sees them or that finds no asset.
+        var assets = await db.MediaAssets.FromSql($"""SELECT * FROM "MediaAssets" WHERE "PostId" = {id} FOR UPDATE""").ToListAsync(ct);
         var post = await db.Posts
             .Include(p => p.MediaAssets)
             .FirstOrDefaultAsync(p => p.Id == id, ct);
         if (post is null)
             return false;
 
-        var mediaFilePaths = post.MediaAssets.Select(a => a.FilePath).ToList();
+        var assetIds = assets.Select(a => a.Id).ToList();
+        var mediaFilePaths = await db.MediaVariants.Where(v => assetIds.Contains(v.MediaAssetId)).Select(v => v.FilePath).ToListAsync(ct);
+        mediaFilePaths.AddRange(assets.Select(a => a.FilePath));
 
         db.Posts.Remove(post);
         await cacheNotifier.SaveAndNotifyAsync(db, CacheGroups.PostVisibility, ct);
+        await transaction.CommitAsync(CancellationToken.None);
+        await cacheNotifier.InvalidateLocalAsync(CacheGroups.PostVisibility);
 
         foreach (var filePath in mediaFilePaths)
         {

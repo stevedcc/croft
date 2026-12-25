@@ -113,7 +113,7 @@ internal static class EndpointAuthorizationTable
     /// </summary>
     public static IReadOnlyList<string> AnonymousEndpoints { get; } =
     [
-        "GET api/categories", "GET api/categories/{slug}", "GET api/media/{id:guid}", "GET api/pages",
+        "GET api/categories", "GET api/categories/{slug}", "GET api/media/{id:guid}", "GET api/media/{id:guid}/{width:int}.webp", "GET api/pages",
         "GET api/pages/navigation", "GET api/pages/navigation/all", "GET api/pages/{slug}",
         "GET api/posts", "GET api/posts/{slug}", "GET api/posts/{slug}/discussion", "GET api/posts/{slug}/related", "GET api/search",
         "GET api/sitemap", "GET api/social/avatars/{hash}.webp", "GET api/tags", "GET api/tags/{slug}", "POST api/analytics/pageview",

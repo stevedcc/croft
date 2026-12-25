@@ -499,6 +499,20 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `CI=true dotnet restore Croft.slnx` stops with NU1903.
 - **Upgrade check:** when `Microsoft.IdentityModel.Tokens` depends on 10.0.16, 11.0.1 or later, remove the two references, regenerate the lock files and run that restore.
 
+### W-108: EXIF orientation is applied by hand
+
+- **Library:** SkiaSharp 4.159.0: `SKCodec.GetPixels` (and `SKBitmap.Decode`) return the stored pixels and ignore the file's EXIF orientation, which is only reported in `SKCodec.EncodedOrigin`. SkiaSharp does not expose Skia's matrix for it.
+- **Our code:** `ImageVariants.Decode` turns the bitmap (`Turn`, the matrix per `SKEncodedOrigin`) and `UprightSize` swaps the recorded width and height.
+- **Fails without it:** `MediaVariantTests.AnExifRotatedJpeg_IsRecordedAndScaledUpright`: a phone photo's variants come out sideways.
+- **Upgrade check:** after a SkiaSharp upgrade, decode an orientation-6 JPEG without `Turn` and see whether the pixels are already upright (then `Turn` would rotate them twice).
+
+### W-109: WebP variants are encoded without a colour profile
+
+- **Library:** SkiaSharp 4.159.0: the WebP encoder writes an ICC profile (a `VP8X` wrapper with `ICCP`, about 600 bytes) for a bitmap tagged sRGB, which is what an untagged WebP already means. On small variants the profile was more than half the file.
+- **Our code:** `ImageVariants.Encode` encodes the pixels through `SKPixmap.WithColorSpace(null)`.
+- **Fails without it:** `MediaVariantTests.APhotoLikePng_GetsTheSixWidths_EachSmallerThanTheOriginal` (no `ICCP` chunk) and `APngSource_StoresTheSmallerOfTheLosslessAndTheLossy90Encoding`.
+- **Upgrade check:** after a SkiaSharp upgrade, encode an sRGB-tagged bitmap and look for `ICCP`.
+
 ## Tier C: values tuned from measurements; re-measure on an upgrade
 
 ### W-052: Circuit retention (20 circuits, 60 s)

@@ -17,13 +17,13 @@ partial class BlogDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261027151335_DropRetiredPostColumns";
+    public override string LastMigrationId => "20261225184919_MediaVariants";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.0-rc.2.26504.105")
+            .HasAnnotation("ProductVersion", "11.0.1")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -124,6 +124,9 @@ partial class BlogDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(1024)
                     .HasColumnType("character varying(1024)");
 
+                b.Property<int?>("Height")
+                    .HasColumnType("integer");
+
                 b.Property<string>("OriginalName")
                     .IsRequired()
                     .HasMaxLength(512)
@@ -143,11 +146,46 @@ partial class BlogDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
 
+                b.Property<int>("VariantAttempts")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0);
+
+                b.Property<DateTime?>("VariantsClaimedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime?>("VariantsProcessedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int?>("Width")
+                    .HasColumnType("integer");
+
                 b.HasKey("Id");
 
                 b.HasIndex("PostId");
 
                 b.ToTable("MediaAssets");
+            });
+
+        modelBuilder.Entity("Croft.Api.Models.MediaVariant", b =>
+            {
+                b.Property<Guid>("MediaAssetId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Width")
+                    .HasColumnType("integer");
+
+                b.Property<string>("FilePath")
+                    .IsRequired()
+                    .HasMaxLength(1024)
+                    .HasColumnType("character varying(1024)");
+
+                b.Property<int>("Height")
+                    .HasColumnType("integer");
+
+                b.HasKey("MediaAssetId", "Width");
+
+                b.ToTable("MediaVariants");
             });
 
         modelBuilder.Entity("Croft.Api.Models.PageView", b =>
@@ -635,6 +673,15 @@ partial class BlogDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Post");
             });
 
+        modelBuilder.Entity("Croft.Api.Models.MediaVariant", b =>
+            {
+                b.HasOne("Croft.Api.Models.MediaAsset", null)
+                    .WithMany("Variants")
+                    .HasForeignKey("MediaAssetId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Croft.Api.Models.PageView", b =>
             {
                 b.HasOne("Croft.Api.Models.Post", "Post")
@@ -725,6 +772,11 @@ partial class BlogDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Croft.Api.Models.Category", b =>
             {
                 b.Navigation("Posts");
+            });
+
+        modelBuilder.Entity("Croft.Api.Models.MediaAsset", b =>
+            {
+                b.Navigation("Variants");
             });
 
         modelBuilder.Entity("Croft.Api.Models.Post", b =>

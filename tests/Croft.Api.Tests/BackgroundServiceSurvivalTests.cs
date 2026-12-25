@@ -45,6 +45,12 @@ public class BackgroundServiceSurvivalTests
             new PageViewRetentionHostedService(
                 scopes, logger.CreateLogger<PageViewRetentionHostedService>(), time, new ConfigurationBuilder().Build()));
 
+    [Fact]
+    public Task MediaVariants_KeepsTicking_AfterAFailedTick() =>
+        AssertSurvivesFailedTicksAsync(MediaVariantService.TickInterval, (scopes, time, logger) =>
+            new MediaVariantService(
+                scopes, logger.CreateLogger<MediaVariantService>(), time, new FakeStorage(), new MediaVariantWakeup(), TestCache.NewNotifier()));
+
     private static async Task AssertSurvivesFailedTicksAsync(
         TimeSpan interval, Func<IServiceScopeFactory, TimeProvider, ILoggerFactory, BackgroundService> create)
     {

@@ -21,4 +21,7 @@ public static class BackgroundJobIds
 
     /// <summary>Claiming the announcements that are due (brief 12d): one replica claims at a time; the posting happens outside the lock.</summary>
     public const long SocialAnnounce = 6;
+
+    /// <summary>Claiming the media asset whose image variants are made next: one replica claims at a time; the decoding and encoding happen outside the lock.</summary>
+    public const long MediaVariants = 7;
 }

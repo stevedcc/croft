@@ -106,7 +106,7 @@ public class ReadReplicaRoutingTests(PostgresDatabaseFixture fixture) : IClassFi
         // valid inputs and the loop below must see it succeed on the read connection.
         routes.Should().BeEquivalentTo(
             [
-                "api/categories", "api/categories/{slug}", "api/media/{id:guid}", "api/pages",
+                "api/categories", "api/categories/{slug}", "api/media/{id:guid}", "api/media/{id:guid}/{width:int}.webp", "api/pages",
                 "api/pages/navigation", "api/pages/navigation/all", "api/pages/{slug}", "api/posts", "api/posts/{slug}",
                 "api/posts/{slug}/discussion", "api/posts/{slug}/related", "api/search", "api/sitemap", "api/social/avatars/{hash}.webp", "api/tags", "api/tags/{slug}",
             ],
@@ -268,6 +268,7 @@ public class ReadReplicaRoutingTests(PostgresDatabaseFixture fixture) : IClassFi
             {
                 "slug" => slugValue,
                 "id" => ids.BannerId.ToString(),
+                "width" => VariantWidth.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "hash" => ids.AvatarHash,
                 _ => throw new InvalidOperationException($"No seeded input for route parameter '{name}' in '{route}'."),
             };
@@ -286,7 +287,21 @@ public class ReadReplicaRoutingTests(PostgresDatabaseFixture fixture) : IClassFi
         var post = await CreatePostAsync(admin, "Routing Sweep Post", categoryId: category.Id, tags: ["routing-tag"]);
         var page = await CreatePageAsync(admin, "Routing Sweep Page");
         var bannerId = await UploadBannerAsync(admin);
+        await SeedVariantAsync(factory, bannerId);
         return new SeededInputs(bannerId, post.Slug, page.Slug, category.Slug, "routing-tag", await SeedAvatarAsync(factory));
+    }
+
+    private const int VariantWidth = 320;
+
+    /// <summary>A variant of the banner as the variant service leaves it: a row and a file (this factory runs no hosted services).</summary>
+    private static async Task SeedVariantAsync(BlogApiFactory factory, Guid assetId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var path = await scope.ServiceProvider.GetRequiredService<IFileStorage>()
+            .SaveAsync(new MemoryStream([1, 2, 3]), "320.webp", "image/webp", $"variants/{assetId:N}");
+        var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+        db.MediaVariants.Add(new MediaVariant { MediaAssetId = assetId, Width = VariantWidth, Height = VariantWidth, FilePath = path });
+        await db.SaveChangesAsync();
     }
 
     /// <summary>A stored social avatar (the public read of brief 12a): a row and a file, as a refresh leaves them.</summary>
