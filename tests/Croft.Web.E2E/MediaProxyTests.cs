@@ -97,12 +97,12 @@ public class MediaProxyTests : WebTest
         await Page.GetByLabel("Upload banner").SetInputFilesAsync(imagePath);
         await Expect(Page.GetByText("test-image.png").First).ToBeVisibleAsync();
 
-        // The markdown toolbar's "Insert image" uploads and inserts ![name](url) at the caret;
+        // The markdown toolbar's "Insert image" uploads and inserts ![describe this image](url) at the caret;
         // the old editor's "Inline:" line was only its upload-finished sync point — wait on the
         // concrete outcome instead (the markdown carries the image).
         await Page.GetByLabel("Upload inline image").SetInputFilesAsync(imagePath);
         await Page.WaitForFunctionAsync(
-            "() => { const t = document.querySelector('.md-editor__textarea'); return t && t.value.includes('![test-image.png](/api/media/'); }");
+            "() => { const t = document.querySelector('.md-editor__textarea'); return t && t.value.includes('![describe this image](/api/media/'); }");
 
         await Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Publish now" }).ClickAsync();
         await Page.WaitForURLAsync(
@@ -119,7 +119,7 @@ public class MediaProxyTests : WebTest
         // so the banner is selected within the hero — the old placeholder Alt="Banner" is gone
         // (the hero's alt is the media's own alt text). Locator input updated; assertions unchanged.
         var banner = Page.Locator(".post-hero img");
-        var inline = Page.Locator(".markdown-body img[alt='test-image.png']");
+        var inline = Page.Locator(".markdown-body img[alt='describe this image']");
 
         await AssertImageLoadsAsync(banner);
         await AssertImageLoadsAsync(inline);

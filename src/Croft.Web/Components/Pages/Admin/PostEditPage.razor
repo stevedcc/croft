@@ -688,8 +688,7 @@
     {
         if (await UploadAsync(file) is { } asset)
         {
-            // The file name is the best alt text an upload has until the media library gets one.
-            await _form.InsertAtCursorAsync($"![{file.Name}]({asset.Url})");
+            await _form.InsertImageAsync(ImageAltText.Insertion(asset.Url, asset.AltText), fromUpload: true);
         }
     }
 
@@ -725,9 +724,12 @@
 
     private async Task InsertFromLibraryAsync()
     {
+        // WORKAROUND(W-108, MudBlazor): a dialog's focus trap gives the focus back, at teardown (after our insert), to whatever had it when the dialog opened
+        await _form.FocusMarkdownAsync();
+        // END WORKAROUND(W-108)
         if (await PickMediaAsync() is { } asset)
         {
-            await _form.InsertAtCursorAsync($"![{asset.AltText ?? string.Empty}]({asset.Url})");
+            await _form.InsertImageAsync(ImageAltText.Insertion(asset.Url, asset.AltText), fromUpload: false);
         }
     }
 

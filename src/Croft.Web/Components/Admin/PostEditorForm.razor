@@ -3,6 +3,7 @@
 @using Croft.Shared.Contracts.Social
 @using Croft.Shared.Social
 @using Croft.Shared.Enums
+@using Croft.Web.Services
 @inject TimeProvider Time
 @inject NavigationManager Navigation
 
@@ -306,8 +307,11 @@
     /// saves the form first is disabled — the text itself stays in the editor untouched.</summary>
     private bool ContentOverLimit => Model.MarkdownContent.Length > PostContent.MaxLength;
 
-    /// <summary>Inserts markdown at the editor caret; the page calls this after an image upload.</summary>
-    public Task InsertAtCursorAsync(string text) => _markdown.InsertAtCursorAsync(text);
+    /// <summary>Inserts an image at the editor caret; the page calls this after an upload or a library pick.</summary>
+    public Task InsertImageAsync(ImageInsertion image, bool fromUpload) => _markdown.InsertImageAsync(image, fromUpload);
+
+    /// <summary>Gives the Markdown box the focus.</summary>
+    public Task FocusMarkdownAsync() => _markdown.FocusAsync();
 
     /// <summary>The existing tag names the datalist offers; free text creates new tags. Names
     /// already added as chips are not offered again.</summary>

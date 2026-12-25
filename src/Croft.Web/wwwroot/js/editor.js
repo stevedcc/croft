@@ -1,13 +1,32 @@
 // Splices text in at the textarea's caret (replacing any selection), leaves the caret just
 // after the inserted text, and returns the textarea's new value so the bound C# value and the
-// DOM never drift apart.
-function insertAtCursor(textarea, text) {
+// DOM never drift apart. An inserted image passes `image`, the part of the text to select
+// ({ start, length, fromUpload }), see placeImageSelection.
+function insertAtCursor(textarea, text, image) {
     var start = textarea.selectionStart ?? textarea.value.length;
     var end = textarea.selectionEnd ?? start;
     textarea.value = textarea.value.slice(0, start) + text + textarea.value.slice(end);
     var caret = start + text.length;
     textarea.setSelectionRange(caret, caret);
+    if (image) {
+        placeImageSelection(textarea, start, image);
+    }
     return textarea.value;
+}
+
+// Selects the inserted image's alt placeholder, so that typing replaces it, and focuses the box. An upload
+// takes a while and the author may have moved on: it takes the focus only from the file input or the page
+// body, and if they are typing in the box itself the caret stays after the image.
+function placeImageSelection(textarea, insertedAt, image) {
+    const active = document.activeElement;
+    if (image.fromUpload && active === textarea) {
+        return;
+    }
+
+    textarea.setSelectionRange(insertedAt + image.start, insertedAt + image.start + image.length);
+    if (!image.fromUpload || !active || active === document.body || active.id === 'md-inline-upload') {
+        textarea.focus();
+    }
 }
 
 // Reports the text selected under root at the end of each selection gesture (mouse or keyboard) to
