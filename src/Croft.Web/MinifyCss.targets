@@ -1,0 +1,114 @@
+<Project>
+
+  <!-- WORKAROUND-FILE(W-108, .NET SDK): static web assets has no step that transforms a stylesheet, so the minified copy takes the source's place before the asset is defined -->
+  <!-- Brief 21b (issue #175): app.css and the scoped CSS bundle are minified in Release builds.
+       The tool is esbuild (the binary from the ESBuild.MSBuild package, used on its own: the
+       package's own targets are excluded), with whitespace minification only: it removes
+       comments and whitespace and rewrites no rule or value.
+
+       The SDK computes an asset's fingerprint, integrity value and ETag when it defines the asset,
+       and compresses the file that asset names, so the minified file must BE the asset from the
+       start:
+       - app.css: its Content item is swapped for the minified copy (ContentRoot metadata makes
+         that copy the asset's identity) before ResolveProjectStaticWebAssets.
+       - the scoped bundle: after BundleScopedCssFiles has written the SDK's own concatenated file
+         (left as it is, so that target stays incremental), the two properties that
+         ResolveBundledCssAssets builds the asset from are pointed at the minified copy.
+       Source files are never written. Third-party stylesheets are not touched. Debug and
+       design-time builds skip the step; -p:CroftMinifyCss=false turns it off.
+       These are the SDK's private names: if an upgrade renames them the step silently does
+       nothing, and PublishedCssTests and the Web image's container test fail. -->
+  <PropertyGroup>
+    <CroftMinifyCss Condition="'$(CroftMinifyCss)' == '' and '$(Configuration)' == 'Release'">true</CroftMinifyCss>
+    <CroftMinifyCss Condition="'$(DesignTimeBuild)' == 'true'">false</CroftMinifyCss>
+  </PropertyGroup>
+
+  <!-- The binary for the machine that builds (in the image: the amd64 or arm64 SDK stage), not
+       for the runtime the app is published for. -->
+  <PropertyGroup>
+    <_CroftEsbuildArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_CroftEsbuildArch>
+    <_CroftEsbuild Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(PkgESBuild_MSBuild)/tools/linux-$(_CroftEsbuildArch)/esbuild</_CroftEsbuild>
+    <_CroftEsbuild Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(PkgESBuild_MSBuild)/tools/osx-$(_CroftEsbuildArch)/esbuild</_CroftEsbuild>
+    <_CroftEsbuild Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(PkgESBuild_MSBuild)/tools/win-$(_CroftEsbuildArch)/esbuild.exe</_CroftEsbuild>
+  </PropertyGroup>
+
+  <Target Name="_CroftMinCssPaths">
+    <PropertyGroup>
+      <_CroftMinCssDir>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)mincss/'))</_CroftMinCssDir>
+    </PropertyGroup>
+  </Target>
+
+  <PropertyGroup>
+    <!-- Whitespace and comments only. No rewriting of rules or values, non-ASCII kept as is. -->
+    <_CroftEsbuildOptions>--minify-whitespace --charset=utf8 --log-level=warning --color=false</_CroftEsbuildOptions>
+  </PropertyGroup>
+
+  <!-- esbuild exits 0 for most malformed CSS and only warns, so anything it prints fails the
+       build. It writes to a temporary name first: a rejected stylesheet leaves no output that a
+       later build would take as up to date. -->
+  <Target Name="_CroftMinifyAppCss"
+          Condition="'$(CroftMinifyCss)' == 'true'"
+          DependsOnTargets="_CroftMinCssPaths"
+          Inputs="$(MSBuildProjectDirectory)/wwwroot/app.css;$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
+          Outputs="$(_CroftMinCssDir)wwwroot/app.css">
+    <MakeDir Directories="$(_CroftMinCssDir)wwwroot" />
+    <Exec Command="&quot;$(_CroftEsbuild)&quot; &quot;$(MSBuildProjectDirectory)/wwwroot/app.css&quot; $(_CroftEsbuildOptions) &quot;--outfile=$(_CroftMinCssDir)wwwroot/app.css.tmp&quot;"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_CroftAppCssMessage" />
+      <Output TaskParameter="ExitCode" PropertyName="_CroftAppCssExitCode" />
+    </Exec>
+    <Error Condition="'$(_CroftAppCssExitCode)' != '0' or '@(_CroftAppCssMessage)' != ''"
+           Text="CSS minification failed for wwwroot/app.css (esbuild exit code $(_CroftAppCssExitCode)): @(_CroftAppCssMessage, ' ')" />
+    <Move SourceFiles="$(_CroftMinCssDir)wwwroot/app.css.tmp" DestinationFiles="$(_CroftMinCssDir)wwwroot/app.css" />
+  </Target>
+
+  <Target Name="_CroftUseMinifiedAppCss"
+          Condition="'$(CroftMinifyCss)' == 'true'"
+          DependsOnTargets="_CroftMinCssPaths;_CroftMinifyAppCss"
+          BeforeTargets="ResolveProjectStaticWebAssets">
+    <ItemGroup>
+      <Content Remove="wwwroot/app.css" />
+      <Content Include="$(_CroftMinCssDir)wwwroot/app.css"
+               Link="wwwroot/app.css"
+               ContentRoot="$(_CroftMinCssDir)wwwroot/"
+               CopyToPublishDirectory="PreserveNewest" />
+      <FileWrites Include="$(_CroftMinCssDir)wwwroot/app.css" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_CroftMinifyScopedCssBundle"
+          Condition="'$(CroftMinifyCss)' == 'true' and Exists('$(_ScopedCssOutputPath)')"
+          DependsOnTargets="_CroftMinCssPaths;BundleScopedCssFiles"
+          Inputs="$(_ScopedCssOutputPath);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
+          Outputs="$(_CroftMinCssDir)bundle/$(PackageId).styles.css">
+    <MakeDir Directories="$(_CroftMinCssDir)bundle" />
+    <Exec Command="&quot;$(_CroftEsbuild)&quot; &quot;$(_ScopedCssOutputPath)&quot; $(_CroftEsbuildOptions) &quot;--outfile=$(_CroftMinCssDir)bundle/$(PackageId).styles.css.tmp&quot;"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_CroftBundleMessage" />
+      <Output TaskParameter="ExitCode" PropertyName="_CroftBundleExitCode" />
+    </Exec>
+    <Error Condition="'$(_CroftBundleExitCode)' != '0' or '@(_CroftBundleMessage)' != ''"
+           Text="CSS minification failed for the scoped CSS bundle $(_ScopedCssOutputPath), built from the .razor.css files (esbuild exit code $(_CroftBundleExitCode)): @(_CroftBundleMessage, ' ')" />
+    <Move SourceFiles="$(_CroftMinCssDir)bundle/$(PackageId).styles.css.tmp" DestinationFiles="$(_CroftMinCssDir)bundle/$(PackageId).styles.css" />
+  </Target>
+
+  <Target Name="_CroftUseMinifiedScopedCssBundle"
+          Condition="'$(CroftMinifyCss)' == 'true' and Exists('$(_ScopedCssOutputPath)')"
+          DependsOnTargets="_CroftMinifyScopedCssBundle"
+          BeforeTargets="ResolveBundledCssAssets">
+    <PropertyGroup>
+      <_ScopedCssBundleContentRoot>$(_CroftMinCssDir)bundle/</_ScopedCssBundleContentRoot>
+      <_ScopedCssOutputPath>$(_CroftMinCssDir)bundle/$(PackageId).styles.css</_ScopedCssOutputPath>
+    </PropertyGroup>
+    <ItemGroup>
+      <FileWrites Include="$(_ScopedCssOutputPath)" />
+    </ItemGroup>
+  </Target>
+
+</Project>
