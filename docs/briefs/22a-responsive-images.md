@@ -38,13 +38,13 @@ device pixel ratio 1.75):
 - A variant whose bytes are not fewer than the original's is not stored.
 - A target over **8,000,000 px** (a very tall image) is not made; smaller widths still are.
 - No variants for: animated images (`codec.FrameCount > 1`), any GIF, images over **16,000,000 px**, a
-  side over 16,383 px, files Skia can't decode, files that are gone (`FileNotFoundException`, `DirectoryNotFoundException`).
+  side over 16,383 px, files Skia can't decode, an original that is gone (`FileNotFoundException` or `DirectoryNotFoundException` **when opening the original**; the same exception while writing a variant is an ordinary I/O failure).
   They are marked processed at once and not retried. Width and height are recorded whenever the header can be read; otherwise they stay null.
 
 **Memory.** The API pod's limit is 512 MiB. The source is at most 16 MP x 4 bytes = 61 MiB decoded; an upright copy
 is another 61 MiB, and the first is released before any target is made. Then the worst cases are: a 4 MP target, 61 + 15 + lossless encoder 122
-(4 MP x 32 bytes) = 198 MiB; an 8 MP target, 61 + 31 + the lossy encoder (measure it). Without the 4 MP rule a 2400 x 6667 screenshot
-needs about 358 MiB for the encoder alone. So: one image at a time per pod, one target alive at a time, everything disposed,
+(4 MP x 32 bytes) = 198 MiB; an 8 MP target, 61 + 31 + the lossy encoder at about 22 bytes a pixel, 168 = 260 MiB. Without the 4 MP rule a 2400 x 6600 screenshot
+needs about 350 MiB for the encoder alone. So: one image at a time per pod, one target alive at a time, everything disposed,
 dimensions checked from the header before decoding, and Skia's synchronous work on a dedicated thread, not the pool.
 
 ### Data (one additive migration)
@@ -74,7 +74,8 @@ both the backfill and the normal path; the upload request itself does not wait f
 
 **Both delete paths** remove the variant files: `MediaService.DeleteAsync`, and `PostService.DeleteAsync`, whose post delete
 cascades to its media rows. Each locks the asset rows (`FOR UPDATE`) in its transaction, collects the variant paths, deletes the rows, and after
-the commit deletes the files with the existing exception handling. The save in step 3 locks the asset row the same way, so either the
+the commit deletes the files with the existing exception handling. With an explicit transaction open, `SaveAndNotifyAsync` does not clear this pod's own read cache, so call
+`InvalidateLocalAsync` after the commit. The save in step 3 locks the asset row the same way, so either the
 delete sees the variants or the save finds no asset and cleans up. A process killed between writing files and saving can leave unreferenced files: accepted, say so in the docs.
 
 ### Serving
@@ -152,13 +153,14 @@ the JPEG's SOI).
 - 2400 x 1030 PNG with photo-like content (seeded noise over gradients): exactly the six widths, each decodes as WebP with the expected size and has fewer bytes than the original.
 - 700 px wide: only 320 and 640. 300 px wide: none, processed, dimensions recorded.
 - A 2400 px wide source so small that some variants are larger: the stored widths are exactly those with fewer bytes (the test encodes them itself to know which).
-- PNG source: the stored bytes equal the smaller of the test's own lossless and q90 encodes, once with a flat diagram (lossless wins) and once with noise (lossy wins). JPEG source: equal to the test's q82 encode. A Display P3 source: the sRGB tolerance above.
-- Limits: exactly 16,000,000 px (4000 x 4000) is processed, 4001 x 4000 is not; a 2400 x 6667 PNG gets lossy for its targets over 4 MP and no target over 8 MP.
+- PNG source: the stored bytes equal the smaller of the lossless and q90 encodes, which the test makes through the same internal resize and encode functions, once with a flat diagram (lossless wins) and once with noise (lossy wins). The chunk type (`VP8L` or `VP8 `) confirms it. JPEG source: equal to the q82 encode made the same way. A Display P3 source: the sRGB tolerance above.
+- Limits: exactly 16,000,000 px (4000 x 4000) is processed, 4001 x 4000 is not; a 2400 x 6600 PNG gets lossy for its targets over 4 MP and no target over 8 MP.
 - JPEG with EXIF orientation 6, 800 x 600 stored: recorded as 600 x 800, and a marked corner is in the right place in a variant.
 - Transparent PNG keeps alpha. Static GIF, animated GIF, animated WebP, a 5000 x 4000 image: no variants, processed, dimensions recorded. A corrupt file with valid magic bytes: processed, no
   dimensions. After each, the next asset in the queue is still processed.
 - A missing file: processed on the first attempt. An `IOException` on read once, then success: processed on the second attempt.
 - Draft post's image: variant is 401/403 for anonymous exactly as the original is, 200 with `no-store` for Editor; after publishing, 200 with `public, max-age=86400`. Break-it-once: skip the shared check in the variant action; the anonymous row must fail.
+- With `Database:ReadHost` set (the seam `ReadReplicaRoutingTests` uses) and the variant row only on the primary, an anonymous GET answers 200; an unknown width answers 404 after one look at the primary.
 - Unknown width 404. Deleting an asset, and deleting its post (extend `DeletePost_WithPostSpecificAsset_RemovesFileFromStorage`), each remove every variant file and row.
   Delete during processing, held at both points with a blocking `IFileStorage` decorator (while writing files, and just before the save), leaves no files.
 - An upload is processed by the nudge, with the clock fixed so the tick cannot have fired.
@@ -180,7 +182,7 @@ sources; measure the page before your change first and report both numbers. Use 
 Break-it-once: drop `sizes`; the width assertion must fail.
 
 **Item 5: evidence and docs.** Run the published API under `systemd-run --user --scope -p MemoryMax=512M -p MemorySwapMax=0 -p CPUQuota=50%`
-(if that isn't available, stop and report) and process a 4000 x 4000 PNG and JPEG, a 2400 x 6667 PNG and a 2048 x 3900 PNG: report peak memory, time per image, and that it isn't killed. If the peak leaves less
+(you run on the workstation, where this works: checked 2026-12-25) and process a 4000 x 4000 PNG and JPEG, a 2400 x 6600 PNG and a 2048 x 3900 PNG: report peak memory, time per image, and that it isn't killed. If the peak leaves less
 than 100 MiB free, stop and report. Put a real diagram with small text through it and say what the 640 and 1280 variants look like
 at 100 %. README/k8s README: one paragraph (what is generated, disk use, the pixel limits, possible unreferenced files after a crash, and that during the first rollout an old API pod
 answers 404 for a variant, so roll the API before the Web). Then the three suites, E2E twice.
