@@ -27,6 +27,7 @@
     </div>
     <textarea class="md-editor__textarea" aria-label="Markdown" rows="18" data-draft-field="body"
               @ref="_textarea" value="@_renderedValue" @oninput="OnInput"></textarea>
+    <ImageAltWarnings Report="ImageAlt" />
     @if (Value.Length > CountVisibilityThreshold)
     {
         <p class="md-editor__count">@CountText</p>
@@ -42,6 +43,9 @@
     [Parameter] public string Value { get; set; } = string.Empty;
 
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>The warnings about the images' alt text; the host checks the text (debounced, as its preview).</summary>
+    [Parameter] public ImageAltReport ImageAlt { get; set; } = ImageAltReport.None;
 
     /// <summary>Raised with the image the user picked; the host uploads it and inserts the markdown.</summary>
     [Parameter] public EventCallback<IBrowserFile> OnInsertImageRequested { get; set; }
