@@ -122,7 +122,7 @@ else
                 if (restored.Slug == Slug)
                 {
                     _post = restored.Post;
-                    _rendered = Markdown.Render(restored.Post.MarkdownContent);
+                    _rendered = Markdown.Render(restored.Post.MarkdownContent, MarkdownRenderOptions.For(restored.Post));
                     _path = $"/editor/posts/{restored.Post.Slug}";
                     _related = restored.Related;
                     _feedback = restored.Feedback;
@@ -139,7 +139,7 @@ else
             }
 
             _post = post;
-            _rendered = Markdown.Render(post.MarkdownContent);
+            _rendered = Markdown.Render(post.MarkdownContent, MarkdownRenderOptions.For(post));
             _path = $"/editor/posts/{post.Slug}";
             _related = await Api.GetRelatedPostsAsync(post.Slug, 3);
             _feedback = await Api.GetFeedbackAsync(post.Id);

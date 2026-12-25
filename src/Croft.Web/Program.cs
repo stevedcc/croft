@@ -577,6 +577,23 @@ app.MapGet("/api/media/{id:guid}", async (
     .WithMetadata(MediaDocumentMetadata.Instance, CrossOriginResource.Instance)
     .CacheOutput(MediaCachePolicy.PolicyName);
 
+// The smaller WebP copies of an image (brief 22a): the same proxy, headers and cache as the original.
+app.MapGet("/api/media/{id:guid}/{width:int}.webp", async (
+    Guid id,
+    int width,
+    IHttpClientFactory httpClientFactory,
+    IUserAccessTokenService tokenService,
+    IConfiguration configuration,
+    HttpContext context,
+    CancellationToken ct) =>
+{
+    var token = await tokenService.GetAccessTokenAsync(context.User, ct);
+    var path = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"/api/media/{id}/{width}.webp");
+    await ApiImageProxy.ForwardAsync(context, httpClientFactory, configuration, path, id.ToString(), token, ct);
+})
+    .WithMetadata(MediaDocumentMetadata.Instance, CrossOriginResource.Instance)
+    .CacheOutput(MediaCachePolicy.PolicyName);
+
 // The stored 48 x 48 avatars of the discussion's replies (brief 12b): the same proxy, anonymous. Only a
 // SHA-256 as 64 lower-case hex characters is asked for (the API checks it again); anything else is a 404
 // without a call. Kept in the pod like an image: the API's Cache-Control (a year, immutable) is public.

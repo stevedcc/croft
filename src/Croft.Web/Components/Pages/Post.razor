@@ -109,7 +109,7 @@
         // Parsed once (spec §7.3): the same RenderedMarkdown feeds the body and
         // the two TOCs — its Headings are the TOC's heading source.
         _post = post;
-        _rendered = Markdown.Render(post.MarkdownContent);
+        _rendered = Markdown.Render(post.MarkdownContent, MarkdownRenderOptions.For(post));
         _path = $"/post/{post.Slug}";
 
         // Both reads are started before either is awaited: the discussion costs the page no extra round trip.

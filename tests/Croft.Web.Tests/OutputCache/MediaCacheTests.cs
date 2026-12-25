@@ -46,6 +46,22 @@ public class MediaCacheTests
     }
 
     [Fact]
+    public async Task AVariant_IsCached_ApartFromItsOriginalAndOtherWidths()
+    {
+        using var host = CacheHost.Create(media: _ => CacheHost.PublishedImage());
+        using var client = host.Client();
+
+        foreach (var path in (string[])["", "/640.webp", "/640.webp", "/960.webp", ""])
+        {
+            (await FetchAsync(client, $"/api/media/{Image}{path}")).Status.Should().Be(HttpStatusCode.OK);
+        }
+
+        host.MediaRequests.Select(r => r.Path).Should().Equal(
+            [$"/api/media/{Image}", $"/api/media/{Image}/640.webp", $"/api/media/{Image}/960.webp"],
+            "each width is one copy, and a repeat makes no call");
+    }
+
+    [Fact]
     public async Task TwoAnonymousRequestsForADraftsImage_NoStore_AreTwoApiCalls()
     {
         using var host = CacheHost.Create(media: _ => CacheHost.DraftImage());
