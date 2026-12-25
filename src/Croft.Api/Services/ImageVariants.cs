@@ -64,14 +64,14 @@ internal static class ImageVariants
             if (codec.GetPixels(info, bitmap.GetPixels()) != SKCodecResult.Success)
                 return null;
 
-            // WORKAROUND(W-108, SkiaSharp): decoding ignores the EXIF orientation (SKCodec.EncodedOrigin), so the picture is turned here
+            // WORKAROUND(W-111, SkiaSharp): decoding ignores the EXIF orientation (SKCodec.EncodedOrigin), so the picture is turned here
             if (codec.EncodedOrigin != SKEncodedOrigin.TopLeft)
             {
                 var upright = Turn(bitmap, codec.EncodedOrigin);
                 bitmap.Dispose();
                 bitmap = upright;
             }
-            // END WORKAROUND(W-108)
+            // END WORKAROUND(W-111)
 
             bitmap.SetImmutable();
             // The image shares the bitmap's pixels (an immutable bitmap is not copied) and holds its own reference to them.
@@ -138,7 +138,7 @@ internal static class ImageVariants
             ? (codec.Info.Height, codec.Info.Width)
             : (codec.Info.Width, codec.Info.Height);
 
-    // WORKAROUND(W-108, SkiaSharp): the matrix that SKEncodedOrigin stands for, which SkiaSharp does not expose
+    // WORKAROUND(W-111, SkiaSharp): the matrix that SKEncodedOrigin stands for, which SkiaSharp does not expose
     private static SKBitmap Turn(SKBitmap raw, SKEncodedOrigin origin)
     {
         var swaps = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
@@ -162,5 +162,5 @@ internal static class ImageVariants
         canvas.DrawBitmap(raw, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest), paint);
         return upright;
     }
-    // END WORKAROUND(W-108)
+    // END WORKAROUND(W-111)
 }
