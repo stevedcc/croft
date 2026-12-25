@@ -24,14 +24,14 @@ without the author deciding that.
   the pipeline `MarkdownRenderer` uses, that is `CroftMarkdown` plus `DisableHtml()` (not a regex): an image in a code block is not an image.
 
 ## Item 1: insertion
-Alt text goes into Markdown with **every ASCII punctuation character backslash-escaped** and line breaks (blank lines too) collapsed to one
-space, so the rendered `alt` equals the stored text. The placeholder has no punctuation. Selecting the text extends the `insertAtCursor`
+Alt text goes into Markdown with **every ASCII punctuation character backslash-escaped** and each run of line breaks (`\r\n` or `\n`, blank lines too) collapsed to one
+space (`line1`, blank line, `line2` gives `line1 line2`); otherwise the rendered `alt` equals the stored text. The placeholder has no punctuation. Selecting the text extends the `insertAtCursor`
 helper; existing callers behave as before.
 Rows: upload without alt text; library asset with and without alt text; rendered `alt` through the real renderer for
 `a ] b`, `a \* b`, ``the `x` flag``, `a*b*c`, `a _b_ c`, `a <b> c`, `Tom &amp; Jerry`, `x ~~y~~ z`, `an ![nested](u) image` and a text with a blank line; insert in the middle of
 existing text (E2E: `selectionStart` and `selectionEnd` are the placeholder's); an existing `insertAtCursor` caller (Bold) unchanged.
 E2E: upload an image, type a description without clicking, save, open the public page: the `img` has that alt text.
-E2E: the same from the library, with an asset that has no alt text.
+E2E: the same from the library, with an asset that has no alt text; type only once the picker is gone from the DOM.
 
 **Two existing tests assert the old behaviour, and their expectations change with the rule (say so in the commit message):**
 `MediaProxyTests.InlineImage_RendersOnPublicPost` (lines 105 and 122: `test-image.png` becomes the placeholder; it also proves the warning never
@@ -48,9 +48,9 @@ One line per kind with the count and the line numbers, "need a description" firs
 `1 image has no description (line 7). Leave it empty only if it is decorative.`, `2 images have no description (lines 7, 9). Leave them empty only if they are decorative.` The count is of images; a line
 holding two is listed once. Plain text beside an icon, not colour alone, in a
 polite live region (`role="status"`) that is **always in the DOM** (a region that arrives with its text is not announced) and takes no space when empty, the flex
-`gap` included. It updates with the preview's debounce, not per key. The live text holds the counts only; the line numbers sit outside the
+`gap` included: rendered but out of flow, never `display: none` or `visibility: hidden`, which would take it out of the accessibility tree. It updates with the preview's debounce, not per key. The live text holds the counts only; the line numbers sit outside the
 live region, so typing above an image does not announce again. Colours: `--text` on `--primary-container`, as the over-limit line has. The axe run covers the editor with the warning showing.
-Rows: good alt text (none; region present, empty, and the editor's layout unchanged); an image on the line after `<!-- note -->` (found); each kind; both kinds; image in a code block and in inline code (none); reference-style image; an image inside
+Rows: good alt text (none; region present, empty, its computed `display` not `none`, and the editor's layout unchanged); an image on the line after `<figure>`, no blank line between (found; without `DisableHtml()` it is not); each kind; both kinds; image in a code block and in inline code (none); reference-style image; an image inside
 a link; "See diagram.png for details" as alt text (none: it is a sentence); a 200,000-character post stays responsive
 (the parse is off the keystroke path); editing an existing post with a file-name alt shows it on load.
 Break-it-once: use a per-key update; the test that pins the debounce must fail.
