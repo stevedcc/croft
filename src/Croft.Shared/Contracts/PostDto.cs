@@ -25,4 +25,6 @@ public record PostDto(Guid Id, string Slug, string Title, string? Subtitle, stri
     bool AnnounceMastodon = false,
     bool AnnounceBluesky = false,
     // The announcements' like, repost and reply counts on both networks together (brief 17e); null when no thread has counts. Attached after the posts cache.
-    Croft.Shared.Contracts.Social.SocialCountsDto? Social = null);
+    Croft.Shared.Contracts.Social.SocialCountsDto? Social = null,
+    // The sizes of the images the Markdown refers to as /api/media/{id}: one per id, in order of first appearance, only those whose size is known.
+    IReadOnlyList<PostImageDto>? Images = null);
