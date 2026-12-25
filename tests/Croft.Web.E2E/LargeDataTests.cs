@@ -247,7 +247,7 @@ public class LargeDataTests : WebTest
         await Expect(dialog).ToBeHiddenAsync();
 
         // The outcome the editor is for: the picked image's markdown landed at the caret…
-        await Expect(textarea).ToHaveValueAsync($"before ![]({src})after");
+        await Expect(textarea).ToHaveValueAsync($"before ![describe this image]({src})after");
 
         // …and the URL is not merely well-shaped: the image actually resolves (a 200 image
         // response through the app's /api/media/{id} proxy).

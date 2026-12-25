@@ -366,6 +366,13 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `PostEditorFormTests` (the 15-category test) and E2E `AccessibilityTests`.
 - **Upgrade check:** re-run both after a MudBlazor upgrade. **Re-checked on 11.0 RC 2 (16a):** MudBlazor 9.11 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
 
+### W-108: The Markdown box is focused before the media picker opens
+
+- **Library:** MudBlazor's dialog focus trap saves `document.activeElement` when the dialog opens and focuses it again when the trap is torn down, which is after the code awaiting the dialog's result has run.
+- **Our code:** `PostEditPage.InsertFromLibraryAsync` focuses the Markdown box before it shows the picker, so what the trap restores is the box; the picked image's Markdown is inserted and selected whichever runs first. It follows that Cancel also leaves the focus in the box, not on "Insert from library".
+- **Fails without it:** E2E `ImageAltTextTests` (`LibraryImage*`, `CancellingTheLibraryDialog_*`).
+- **Upgrade check:** after a MudBlazor bump, remove the call and run those tests; if they pass, delete it.
+
 ### W-038: The data grid's page-size selector hidden
 
 - **Library:** MudBlazor's rows-per-page selector renders as an unnamed ARIA combobox (serious axe `aria-input-field-name`).
