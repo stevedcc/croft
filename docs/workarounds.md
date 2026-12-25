@@ -499,6 +499,13 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `CI=true dotnet restore Croft.slnx` stops with NU1903.
 - **Upgrade check:** when `Microsoft.IdentityModel.Tokens` depends on 10.0.16, 11.0.1 or later, remove the two references, regenerate the lock files and run that restore.
 
+### W-108: the minified stylesheet takes the source's place before the static web asset is defined
+
+- **Library:** the .NET SDK's static web assets pipeline (11.0.101) has no step that transforms a stylesheet. It computes an asset's fingerprint, integrity value and ETag in `DefineStaticWebAssets` and compresses the file the asset names, so a file rewritten any later would be served with the old hash and stale `.br` and `.gz` files. Also, `DefineStaticWebAssets` takes a candidate from outside `wwwroot` as the file in `wwwroot` of the same relative path unless the candidate's `ContentRoot` metadata says otherwise.
+- **Our code:** `src/Croft.Web/MinifyCss.targets` (whole file): for `app.css` it swaps the `Content` item for the minified copy in `obj/.../mincss/` before `ResolveProjectStaticWebAssets`; for the scoped bundle it points `_ScopedCssOutputPath` and `_ScopedCssBundleContentRoot` at the minified copy between `BundleScopedCssFiles` and `ResolveBundledCssAssets`. Release builds only.
+- **Fails without it:** `PublishedCssTests` (opt-in, `dev/run-e2e.sh --published-css`) and `WebImageMinifiedCssContainerTests` (`Category=Container`).
+- **Upgrade check:** run both on every SDK update: the two target names and two property names are the SDK's private ones, and a rename turns the step into a silent no-op that only these tests see. If the SDK gains its own CSS minification, or a documented hook before fingerprinting, use that and retire W-108.
+
 ## Tier C: values tuned from measurements; re-measure on an upgrade
 
 ### W-052: Circuit retention (20 circuits, 60 s)

@@ -44,8 +44,9 @@ public partial class FontFilesTests
 
     /// <summary>
     /// Brief 14c items 2 and 4, the guard: every font URL in app.css is a fingerprinted one that
-    /// answers 200 and is cached for a year. app.css is not processed by the build, so the
-    /// fingerprints in its @font-face rules are written by hand (the comment above the rules says
+    /// answers 200 and is cached for a year. The build does not resolve app.css's URLs (a Release
+    /// build only removes its comments and whitespace), so the fingerprints in its @font-face rules
+    /// are written by hand (the comment above the rules says
     /// where from). A font file that changes gets a new fingerprint and the old URL answers 404,
     /// which is how this test finds a rule that was not updated.
     /// The year-long header is read from the build's endpoint manifest
