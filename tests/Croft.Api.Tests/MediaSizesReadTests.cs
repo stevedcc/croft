@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Croft.Api.Tests;
 
@@ -37,6 +38,25 @@ public class MediaSizesReadTests(PostgresDatabaseFixture fixture) : IClassFixtur
         list.Items.Single(p => p.Id == sibling.Id).Banner.Should().BeNull();
         related!.Single(p => p.Id == post.Id).Banner!.Sizes.Should().BeEquivalentTo(expected, o => o.WithStrictOrdering());
         one!.BannerImage!.Sizes.Should().BeEquivalentTo(expected, o => o.WithStrictOrdering());
+    }
+
+    [Fact]
+    public async Task TheListAndSearch_WithTagsAndBannerVariants_LogNoEfQueryWarning()
+    {
+        var logs = new LogCollector();
+        await using var factory = CreateFactory(logs: logs);
+        var admin = factory.CreateClient().WithRole("Admin");
+        var banner = await UploadAsync(admin, 700, 300);
+        await CreatePublishedAsync(admin, "Quietquery", "quietquery body", banner.Id, "quiet-one", "quiet-two");
+        await ProcessAsync(factory);
+        var anonymous = factory.CreateClient().AsAnonymous();
+        logs.Clear();
+
+        (await anonymous.GetAsync("/api/posts?tagSlug=quiet-one")).EnsureSuccessStatusCode();
+        (await anonymous.GetAsync("/api/search?q=quietquery")).EnsureSuccessStatusCode();
+
+        logs.Entries.Where(e => e.Level >= LogLevel.Warning && e.Category == "Microsoft.EntityFrameworkCore.Query")
+            .Select(e => e.Message).Should().BeEmpty();
     }
 
     [Fact]
@@ -116,13 +136,18 @@ public class MediaSizesReadTests(PostgresDatabaseFixture fixture) : IClassFixtur
         (await CostAsync(both.Slug)).Should().Be(today + 1, "the banner's sizes and the body images' come from one query");
     }
 
-    private BlogApiFactory CreateFactory(DbCommandInterceptor? interceptor = null)
+    private BlogApiFactory CreateFactory(DbCommandInterceptor? interceptor = null, LogCollector? logs = null)
     {
         var storage = Path.Combine(Path.GetTempPath(), $"blog-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(storage);
         // The variants are made by the explicit calls, not by the background loop at the same time.
         return new BlogApiFactory(fixture.ConnectionString, storage,
-            configureServices: services => services.RemoveAll<IHostedService>(), commandInterceptor: interceptor);
+            configureServices: services =>
+            {
+                services.RemoveAll<IHostedService>();
+                if (logs is not null)
+                    services.AddSingleton<ILoggerProvider>(logs);
+            }, commandInterceptor: interceptor);
     }
 
     private static Task ProcessAsync(BlogApiFactory factory) =>

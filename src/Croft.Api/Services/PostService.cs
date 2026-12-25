@@ -720,7 +720,9 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
     /// </remarks>
     internal static IQueryable<PostSummaryDto> ToSummaries(IQueryable<Post> query, bool includeAdminCounts)
     {
-        return query.Select(p => new PostSummaryDto(
+        // One query on purpose: the tags and the banner's variants multiply its rows, by six at most, and a split query
+        // would cost every list page another round trip. Said explicitly, or EF warns that nobody chose.
+        return query.AsSingleQuery().Select(p => new PostSummaryDto(
             p.Id,
             p.Slug,
             p.Title,
