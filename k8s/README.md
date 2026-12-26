@@ -461,6 +461,14 @@ entry carries the same `content` tag (a staff write, a media delete included, dr
 and lives for `Duration`, so an unpublished post's images are gone from every pod within that minute.
 The API's `Cache-Control` still reaches the browser unchanged.
 
+The smaller copies of an image (`/api/media/{id}/{width}.webp`, see "What the app needs" in the
+root README for what is made, the pixel limits and the disk use) are proxied and cached like the
+original. The API makes them one image at a time per pod: under a 512 MiB limit and half a CPU,
+4000 x 4000, 2400 x 6600 and 2048 x 3900 px uploads took 5 to 11 s each with a peak of 357 MiB.
+A crash between writing the copies and saving them can leave unreferenced files under `variants/`
+on the media volume. **On the first rollout of a release with these copies, roll the API before the
+Web app**: an old API pod answers 404 for a copy, and the browser does not fall back to the original.
+
 A page that was changed behind the Web app's back (a direct API write, a database edit) shows after
 `Duration` (the feed and the sitemap after `FeedDuration`). The E2E suite does exactly that, so
 `dev/run-e2e.sh` starts its instances with both caches off, and runs the `OutputCache` tests in a pass
