@@ -203,7 +203,7 @@ opt-in `PublishedCss` category, `dev/run-e2e.sh --published-css` (publishes a co
 compares the output with the sources, and runs the published Web app against one instance, about
 2 minutes), and the Web image test in the `Container` category. **Run both** after any change to
 `MinifyCss.targets`, to the version of `ESBuild.MSBuild`, to the .NET SDK, or to a stylesheet in a
-way that uses CSS the sources did not use before. CI runs the image test only.
+way that uses CSS the sources did not use before. CI runs both (the `e2e` and `image-tests` jobs).
 
 CSP measurements also run in Firefox and WebKit (`dev/run-e2e.sh --browser firefox --csp-enforced`, or
 `BROWSER=firefox|webkit` for a manual run): install them once with
