@@ -165,6 +165,8 @@ jobs:
       # Two instances on the 4-vCPU runner; a plain run also does the DefaultBranding and
       # OutputCache passes.
       - run: dev/run-e2e.sh --instances 2
+      # Brief 21b: the suite above runs Debug builds; this publishes Release and checks the minified CSS.
+      - run: dev/run-e2e.sh --published-css
       - name: Compose state and logs
         if: failure()
         run: |

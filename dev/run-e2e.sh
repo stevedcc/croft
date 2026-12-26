@@ -349,7 +349,8 @@ export E2E_FIRST_INSTANCE="$FIRST_INSTANCE"
 
 # CircuitAdmissionTests starts a Web instance of its own and signs staff in on it (circuits are
 # for signed-in staff only, brief 13a), so the test process needs the sign-in settings the
-# instances got. start-local.sh has created .env by now; only these three keys are passed on,
+# instances got. start-local.sh has created .env by now; only these four keys are passed on (the
+# fourth, Analytics__IngestKey, for the published Web app of --published-css),
 # loaded the way start-local.sh loads .env (values may contain semicolons) and with the same
 # precedence: a variable already set and non-empty in the environment is never overwritten by
 # .env (PRESET_KEYS snapshots it before the loop, so a repeat inside .env still takes the last line).
