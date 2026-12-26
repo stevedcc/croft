@@ -53,6 +53,15 @@ public static class ContentFormat
             [typeof(Tag)] = new Dictionary<string, string>
             {
                 [nameof(Tag.Posts)] = "inverse of Post.Tags, which each post exports as tagIds"
+            },
+            [typeof(MediaAsset)] = new Dictionary<string, string>
+            {
+                [nameof(MediaAsset.Width)] = "derived from the file: MediaVariantService reads it again after an import",
+                [nameof(MediaAsset.Height)] = "derived from the file: MediaVariantService reads it again after an import",
+                [nameof(MediaAsset.VariantsProcessedAt)] = "bookkeeping of this database's processing: null after an import, so the variants are made again",
+                [nameof(MediaAsset.VariantsClaimedAt)] = "bookkeeping of this database's processing",
+                [nameof(MediaAsset.VariantAttempts)] = "bookkeeping of this database's processing",
+                [nameof(MediaAsset.Variants)] = "derived files and rows: made again from the original after an import",
             }
         };
 

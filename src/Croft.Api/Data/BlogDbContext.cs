@@ -9,6 +9,7 @@ public class BlogDbContext(DbContextOptions<BlogDbContext> options) : DbContext(
     public DbSet<Tag> Tags => Set<Tag>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
+    public DbSet<MediaVariant> MediaVariants => Set<MediaVariant>();
     public DbSet<Feedback> Feedback => Set<Feedback>();
     public DbSet<PageView> PageViews => Set<PageView>();
     public DbSet<PostViewCount> PostViewCounts => Set<PostViewCount>();

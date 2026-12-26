@@ -14,7 +14,7 @@
                 <li class="related-posts__item">
                     <a class="related-posts__link" href="@($"/post/{post.Slug}")"
                        @attributes='AdminArea.LinkAttributes(InAdminArea, $"/post/{post.Slug}")'>
-                        <span class="related-posts__thumb"><BannerOrFallback Banner="@post.Banner" Category="@post.Category" IconSize="24" IconCorner="true" /></span>
+                        <span class="related-posts__thumb"><BannerOrFallback Banner="@post.Banner" Category="@post.Category" IconSize="24" IconCorner="true" Surface="ImageSurface.RelatedThumbnail" /></span>
                         <span class="related-posts__title">@post.Title</span>
                     </a>
                 </li>

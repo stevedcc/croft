@@ -39,6 +39,22 @@ public class MediaProxyTests
     }
 
     [Fact]
+    public async Task AVariant_IsProxiedToTheSameApiPath_WithTheApisHeaders()
+    {
+        var api = new MediaApiHandler(_ => Image("public, max-age=86400"));
+        using var factory = CreateFactory(api);
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+
+        using var response = await client.GetAsync($"/api/media/{id}/640.webp");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl!.ToString().Should().Be("public, max-age=86400");
+        response.Headers.GetValues("Cross-Origin-Resource-Policy").Should().NotBeEmpty("a variant carries the original's headers");
+        api.Requests.Should().ContainSingle().Which.Path.Should().Be($"/api/media/{id}/640.webp");
+    }
+
+    [Fact]
     public async Task AnApiRefusal_IsPassedOn_WithNoBody()
     {
         var api = new MediaApiHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("secret detail") });

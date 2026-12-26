@@ -29,6 +29,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The tests call the internal resize and encode functions, so that they compare bytes made the same way. -->
+    <InternalsVisibleTo Include="Croft.Api.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Croft.Shared\Croft.Shared.csproj" />
   </ItemGroup>
 

@@ -10,7 +10,8 @@
         <div class="post-card__media">
             <BannerOrFallback Banner="@Post.Banner" Category="@Post.Category" IconSize="@IconSize"
                             ShowIcon="@(Variant == PostCardVariant.Featured)"
-                            Overlay="@(Variant == PostCardVariant.Featured)" />
+                            Overlay="@(Variant == PostCardVariant.Featured)"
+                            Surface="@(Variant == PostCardVariant.Featured ? ImageSurface.FeaturedCard : ImageSurface.ListCard)" />
             @if (Variant == PostCardVariant.Featured)
             {
                 <div class="post-card__overlay">

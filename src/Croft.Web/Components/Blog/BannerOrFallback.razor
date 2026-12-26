@@ -5,7 +5,9 @@
 <div class="@CssClass">
     @if (Banner is not null)
     {
-        <img class="banner-or-fallback__img" src="@Banner.Url" alt="@(Banner.AltText ?? string.Empty)" />
+        var image = Surface is { } surface ? ResponsiveImage.For(Banner.Url, Banner.Sizes, surface) : null;
+        <img class="banner-or-fallback__img" src="@Banner.Url" srcset="@image?.SrcSet" sizes="@image?.Sizes" width="@image?.Width"
+             height="@image?.Height" loading="@image?.Loading" fetchpriority="@image?.FetchPriority" alt="@(Banner.AltText ?? string.Empty)" />
     }
     else
     {
@@ -21,6 +23,9 @@
 @code {
     /// <summary>The post's banner; when absent the site's fallback banner is shown.</summary>
     [Parameter] public BannerRefDto? Banner { get; set; }
+
+    /// <summary>Where this is shown: decides the variants offered and how the image loads. Null adds nothing.</summary>
+    [Parameter] public ImageSurface? Surface { get; set; }
 
     /// <summary>The post's category; its icon decorates the fallback (Folder when null).</summary>
     [Parameter] public CategoryDto? Category { get; set; }

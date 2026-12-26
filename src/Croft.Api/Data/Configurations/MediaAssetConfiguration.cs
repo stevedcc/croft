@@ -15,5 +15,10 @@ public class MediaAssetConfiguration : IEntityTypeConfiguration<MediaAsset>
         builder.Property(x => x.AltText).HasMaxLength(300);
         builder.Property(x => x.FilePath).HasMaxLength(1024).IsRequired();
         builder.Property(x => x.UploadedBy).HasMaxLength(256).IsRequired();
+        builder.Property(x => x.VariantAttempts).HasDefaultValue(0);
+        builder.HasMany(x => x.Variants)
+            .WithOne()
+            .HasForeignKey(x => x.MediaAssetId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

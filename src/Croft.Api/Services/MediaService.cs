@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Croft.Api.Services;
 
-public partial class MediaService(BlogDbContext db, IFileStorage fileStorage, ILogger<MediaService> logger, TimeProvider time, ICacheNotifier cacheNotifier) : IMediaService
+public partial class MediaService(BlogDbContext db, IFileStorage fileStorage, ILogger<MediaService> logger, TimeProvider time, ICacheNotifier cacheNotifier, IMediaVariantWakeup variantWakeup) : IMediaService
 {
     private const int MaxAltTextLength = 300;
 
@@ -77,6 +77,8 @@ public partial class MediaService(BlogDbContext db, IFileStorage fileStorage, IL
             throw;
         }
 
+        // The variants are made in the background: the upload does not wait for them.
+        variantWakeup.Wake();
         return MapToDto(asset);
     }
 
@@ -160,8 +162,10 @@ public partial class MediaService(BlogDbContext db, IFileStorage fileStorage, IL
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var asset = await db.MediaAssets.FirstOrDefaultAsync(m => m.Id == id, ct);
-        if (asset is null)
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Locked, as MediaVariantService locks it before it saves: either this sees the variants or that finds no asset.
+        var assets = await db.MediaAssets.FromSql($"""SELECT * FROM "MediaAssets" WHERE "Id" = {id} FOR UPDATE""").ToListAsync(ct);
+        if (assets is not [var asset])
             return false;
 
         var bannerPostTitles = await db.Posts
@@ -172,17 +176,26 @@ public partial class MediaService(BlogDbContext db, IFileStorage fileStorage, IL
         if (bannerPostTitles.Count > 0)
             throw new ConflictException($"Cannot delete: used as a banner image by {string.Join(", ", bannerPostTitles)}.");
 
+        var filePaths = await db.MediaVariants.Where(v => v.MediaAssetId == id).Select(v => v.FilePath).ToListAsync(ct);
+        filePaths.Add(asset.FilePath);
+
         db.MediaAssets.Remove(asset);
         // The brief's one rule: every content write invalidates all four groups.
         await cacheNotifier.SaveAndNotifyAsync(db, CacheGroup.All, ct);
+        await transaction.CommitAsync(CancellationToken.None);
+        // The delete has happened: a cache that cannot be cleared must neither keep the files nor turn it into an error.
+        await cacheNotifier.TryInvalidateLocalAsync(CacheGroup.All, logger);
 
-        try
+        foreach (var filePath in filePaths)
         {
-            fileStorage.Delete(asset.FilePath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            LogFailedToDeleteMediaFile(logger, ex, asset.FilePath, id);
+            try
+            {
+                fileStorage.Delete(filePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogFailedToDeleteMediaFile(logger, ex, filePath, id);
+            }
         }
 
         return true;

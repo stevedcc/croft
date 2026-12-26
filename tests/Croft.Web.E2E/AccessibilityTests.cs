@@ -62,12 +62,14 @@ public class AccessibilityTests : WebTest
 
     /// <summary>Three banner fixtures with identical text: square, portrait and landscape — the
     /// intrinsic aspects a List row must crop to the same compact shape. Title suffixes share a
-    /// width so every fixture row is text-identical.</summary>
+    /// width so every fixture row is text-identical. None is wider than 320 px, so none gets a smaller
+    /// copy and a <c>srcset</c>: with one the browser reports the <c>sizes</c> width as
+    /// <c>naturalWidth</c>, not the file's (brief 22a).</summary>
     private static readonly (string Suffix, int Width, int Height)[] BannerFixtures =
     [
-        ("banner one", 400, 400),
+        ("banner one", 300, 300),
         ("banner two", 240, 480),
-        ("banner six", 480, 240),
+        ("banner six", 320, 160),
     ];
 
     private static bool _rowDataReady;

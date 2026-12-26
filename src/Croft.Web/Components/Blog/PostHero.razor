@@ -9,7 +9,7 @@
    category shows no chip and one with no subtitle shows no empty element. *@
 <header class="post-hero">
     <div class="post-hero__media">
-        <BannerOrFallback Banner="@BannerRef" Category="@Post.Category" IconSize="64" Overlay="false" />
+        <BannerOrFallback Banner="@BannerRef" Category="@Post.Category" IconSize="64" Overlay="false" Surface="ImageSurface.PostHero" />
     </div>
     <div class="post-hero__content">
         @if (DraftRibbon)
@@ -48,5 +48,5 @@
     [Parameter] public bool DraftRibbon { get; set; }
 
     private BannerRefDto? BannerRef =>
-        Post.BannerImage is null ? null : new BannerRefDto(Post.BannerImage.Url, Post.BannerImage.AltText);
+        Post.BannerImage is null ? null : new BannerRefDto(Post.BannerImage.Url, Post.BannerImage.AltText, Post.BannerImage.Sizes);
 }

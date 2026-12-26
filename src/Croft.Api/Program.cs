@@ -126,6 +126,7 @@ builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<DateTimeNormalizer>();
 builder.Services.AddSingleton<IScheduledPublishWakeup, ScheduledPublishWakeup>();
 builder.Services.AddScoped<IMediaService, MediaService>();
+builder.Services.AddSingleton<IMediaVariantWakeup, MediaVariantWakeup>();
 
 // Social replies (brief 12a): the settings, the link validation behind a post's two URLs, and the clients that talk to
 // Mastodon, Bluesky and the avatar hosts. Off unless Social:Enabled is set.
@@ -151,6 +152,9 @@ builder.Services.AddHostedService<SocialAnnounceHostedService>();
 builder.Services.AddHostedService<ScheduledPublisherHostedService>();
 builder.Services.AddHostedService<PostSummaryBackfillService>();
 builder.Services.AddHostedService<PageViewRetentionHostedService>();
+// Registered as itself too, so that tests can drive it directly (brief 22a).
+builder.Services.AddSingleton<MediaVariantService>();
+builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<MediaVariantService>());
 builder.Services.AddSingleton<CacheListenerService>();
 builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<CacheListenerService>());
 

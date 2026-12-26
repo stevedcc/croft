@@ -582,6 +582,20 @@ with it, with nothing in the app's own logs. Either use an RWX storage class (pa
 [`k8s/README.md`](k8s/README.md#running-a-single-instance): one replica of each app and
 `ReadWriteOnce` volumes.
 
+**Smaller copies of images.** The API makes WebP copies of each uploaded image at 320, 640, 960,
+1280, 1600 and 2048 px (only widths narrower than the original, and only copies with fewer bytes
+than it), in the background, and the pages let the browser pick one; the original stays at its
+address. They live on the same volume under `variants/`, typically a few hundred kilobytes per
+image (never more than six times the original), and are made for existing images at the first
+start. Animated images, GIFs, images over 16 million pixels or 16,383 px a side and undecodable
+files get none, and no copy over 8 million pixels is made. They are not part of the content export:
+a restored site makes them again. A pod killed between writing the files and saving them can leave
+files under `variants/` that nothing refers to. During the first rollout of a release that has
+them, an API pod of the older release answers 404 for a copy, which the browser does not replace
+with the original: roll the API before the Web app. A delete handled by a pod of the older release
+leaves the copies' files behind, and while the first backfill runs the page cache is cleared after
+every processed image, so expect slower first reads until it is done.
+
 **An OIDC provider** for sign-in (Authentik is one example). Register a confidential client and
 give it the three URIs the app uses:
 

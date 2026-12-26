@@ -91,3 +91,25 @@ public sealed class CacheNotifier(IPublicReadCache cache) : ICacheNotifier
 
     public Task InvalidateLocalAsync(CacheGroup changed) => cache.InvalidateAsync(changed, CancellationToken.None);
 }
+
+public static partial class CacheNotifierExtensions
+{
+    /// <summary>
+    /// <see cref="ICacheNotifier.InvalidateLocalAsync"/> for a caller with work left after its commit: a failure is logged
+    /// and nothing else, because the write has happened. The entries then live until they expire or the next notification.
+    /// </summary>
+    public static async Task TryInvalidateLocalAsync(this ICacheNotifier notifier, CacheGroup changed, ILogger logger)
+    {
+        try
+        {
+            await notifier.InvalidateLocalAsync(changed);
+        }
+        catch (Exception ex)
+        {
+            LogInvalidationFailed(logger, ex, changed);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to clear the local cache ({Groups}) after a committed write.")]
+    private static partial void LogInvalidationFailed(ILogger logger, Exception exception, CacheGroup groups);
+}

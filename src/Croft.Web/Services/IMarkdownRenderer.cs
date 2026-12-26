@@ -1,3 +1,5 @@
+using Croft.Shared.Contracts;
+
 namespace Croft.Web.Services;
 
 public sealed record Heading(int Level, string Text, string Id);
@@ -13,6 +15,15 @@ public sealed record MarkdownRenderOptions
     /// the editor's Preview sets this; the public pages never do, and their HTML is unchanged.
     /// </summary>
     public bool SourceLines { get; init; }
+
+    /// <summary>The sizes of the post's own images; the renderer adds the responsive attributes to those.</summary>
+    public IReadOnlyList<PostImageDto>? Images { get; init; }
+
+    /// <summary>Whether a banner is shown above the body: then every body image loads lazily.</summary>
+    public bool HasBanner { get; init; }
+
+    /// <summary>What a page that shows <paramref name="post"/>, hero and body, renders its Markdown with.</summary>
+    public static MarkdownRenderOptions For(PostDto post) => new() { Images = post.Images, HasBanner = post.BannerImage is not null };
 }
 
 public interface IMarkdownRenderer

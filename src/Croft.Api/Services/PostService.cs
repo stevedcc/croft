@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text;
+using System.Text.RegularExpressions;
 using Croft.Api.Data;
 using Croft.Api.Errors;
 using Croft.Api.Models;
@@ -559,16 +560,25 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // The post's media rows are deleted with it. Locked first, as MediaVariantService locks one before it saves its
+        // variants: either this sees them or that finds no asset.
+        var assets = await db.MediaAssets.FromSql($"""SELECT * FROM "MediaAssets" WHERE "PostId" = {id} FOR UPDATE""").ToListAsync(ct);
         var post = await db.Posts
             .Include(p => p.MediaAssets)
             .FirstOrDefaultAsync(p => p.Id == id, ct);
         if (post is null)
             return false;
 
-        var mediaFilePaths = post.MediaAssets.Select(a => a.FilePath).ToList();
+        var assetIds = assets.Select(a => a.Id).ToList();
+        var mediaFilePaths = await db.MediaVariants.Where(v => assetIds.Contains(v.MediaAssetId)).Select(v => v.FilePath).ToListAsync(ct);
+        mediaFilePaths.AddRange(assets.Select(a => a.FilePath));
 
         db.Posts.Remove(post);
         await cacheNotifier.SaveAndNotifyAsync(db, CacheGroups.PostVisibility, ct);
+        await transaction.CommitAsync(CancellationToken.None);
+        // The delete has happened: a cache that cannot be cleared must neither keep the files nor turn it into an error.
+        await cacheNotifier.TryInvalidateLocalAsync(CacheGroups.PostVisibility, logger);
 
         foreach (var filePath in mediaFilePaths)
         {
@@ -711,7 +721,9 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
     /// </remarks>
     internal static IQueryable<PostSummaryDto> ToSummaries(IQueryable<Post> query, bool includeAdminCounts)
     {
-        return query.Select(p => new PostSummaryDto(
+        // One query on purpose: the tags and the banner's variants multiply its rows (tags times variants), and a split query
+        // would cost every list page another round trip. Said explicitly, or EF warns that nobody chose.
+        return query.AsSingleQuery().Select(p => new PostSummaryDto(
             p.Id,
             p.Slug,
             p.Title,
@@ -739,7 +751,11 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
                 t.CountsTowardsRelated)).ToList(),
             p.BannerImage == null
                 ? null
-                : new BannerRefDto(GetPublicMediaUrl(p.BannerImage.Id), p.BannerImage.AltText),
+                : new BannerRefDto(GetPublicMediaUrl(p.BannerImage.Id), p.BannerImage.AltText,
+                    p.BannerImage.VariantsProcessedAt == null || p.BannerImage.Width == null || p.BannerImage.Height == null
+                        ? null
+                        : new ImageSizesDto(p.BannerImage.Width.Value, p.BannerImage.Height.Value,
+                            p.BannerImage.Variants.OrderBy(v => v.Width).Select(v => v.Width).ToList())),
             includeAdminCounts ? (long?)(p.Views == null ? 0 : p.Views.ViewCount) : null,
             includeAdminCounts ? (int?)p.Feedback.Count(f => f.ResolvedAt == null) : null,
             p.Kind,
@@ -772,6 +788,9 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
             .Select(t => new { t.Id, Count = t.Posts.Count(p => p.Status == PostStatus.Published) })
             .ToDictionaryAsync(x => x.Id, x => x.Count, ct);
 
+        var bodyImageIds = BodyImageIds(post.MarkdownContent);
+        var sizes = await ImageSizesAsync(post.BannerImage is null ? bodyImageIds : [.. bodyImageIds, post.BannerImage.Id], ct);
+
         return new PostDto(
             post.Id,
             post.Slug,
@@ -796,7 +815,8 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
                     GetPublicMediaUrl(post.BannerImage.Id),
                     post.BannerImage.Scope,
                     post.BannerImage.PostId,
-                    post.BannerImage.AltText),
+                    post.BannerImage.AltText,
+                    sizes.GetValueOrDefault(post.BannerImage.Id)),
             [.. post.Tags
                 .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(t => new TagDto(t.Id, t.Name, t.Slug, tagPostCounts.GetValueOrDefault(t.Id), t.CountsTowardsRelated,
@@ -816,7 +836,28 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
             // Staff only, like the author's id: an anonymous reader has no use for them, and the public read cache holds that variant.
             includeAuthorId ? post.AnnouncementText : null,
             includeAuthorId && post.AnnounceMastodon,
-            includeAuthorId && post.AnnounceBluesky);
+            includeAuthorId && post.AnnounceBluesky,
+            Images: [.. bodyImageIds.Where(sizes.ContainsKey).Select(id => new PostImageDto(id, sizes[id]))]);
+    }
+
+    /// <summary>The media ids the Markdown refers to as <c>/api/media/{id}</c>, each once, in order of first appearance.</summary>
+    private static List<Guid> BodyImageIds(string markdown) =>
+        [.. MediaReference().Matches(markdown).Select(match => Guid.Parse(match.Groups["id"].ValueSpan)).Distinct()];
+
+    [GeneratedRegex("/api/media/(?<id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")]
+    private static partial Regex MediaReference();
+
+    /// <summary>The sizes of the processed images among <paramref name="ids"/> whose dimensions are known: one query, or none.</summary>
+    private async Task<Dictionary<Guid, ImageSizesDto>> ImageSizesAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+            return [];
+
+        return await db.MediaAssets
+            .AsNoTracking()
+            .Where(a => ids.Contains(a.Id) && a.VariantsProcessedAt != null && a.Width != null && a.Height != null)
+            .Select(a => new { a.Id, Width = a.Width!.Value, Height = a.Height!.Value, Widths = a.Variants.OrderBy(v => v.Width).Select(v => v.Width).ToList() })
+            .ToDictionaryAsync(a => a.Id, a => new ImageSizesDto(a.Width, a.Height, a.Widths), ct);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to delete media file {FilePath} for post {PostId}")]

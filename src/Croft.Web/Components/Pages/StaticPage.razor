@@ -65,7 +65,8 @@
         }
 
         _page = page;
-        _rendered = Markdown.Render(page.MarkdownContent);
+        // A page shows no banner above its text, whatever it has stored: its first image is not held back.
+        _rendered = Markdown.Render(page.MarkdownContent, new MarkdownRenderOptions { Images = page.Images });
         _path = $"/{page.Slug}";
     }
 }

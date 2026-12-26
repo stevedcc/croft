@@ -1,5 +1,6 @@
 using Croft.Api.Data;
 using Croft.Api.Identity;
+using Croft.Api.Models;
 using Croft.Api.Services;
 using Croft.Shared.Contracts;
 using Croft.Shared.Enums;
@@ -11,7 +12,8 @@ namespace Croft.Api.Controllers;
 
 [ApiController]
 [Route("api/media")]
-public partial class MediaController(IMediaService mediaService, IFileStorage fileStorage, BlogDbContext db, ILogger<MediaController> logger) : ControllerBase
+public partial class MediaController(
+    IMediaService mediaService, IFileStorage fileStorage, BlogDbContext db, ILogger<MediaController> logger, IConfiguration configuration) : ControllerBase
 {
     [HttpPost]
     [Authorize(Roles = "Admin")]
@@ -66,6 +68,46 @@ public partial class MediaController(IMediaService mediaService, IFileStorage fi
         if (asset is null)
             return NotFound();
 
+        var access = await CheckAccessAsync(asset, ct);
+        return access.Refused ? Forbid() : ServeFile(asset.Id, asset.FilePath, asset.ContentType, access.IsPublic);
+    }
+
+    /// <summary>A smaller WebP copy of an image (brief 22a), guarded exactly like the original. An unknown width, or an
+    /// image without that variant, is a 404: never the original.</summary>
+    [HttpGet("{id:guid}/{width:int}.webp")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetVariant(Guid id, int width, CancellationToken ct)
+    {
+        var asset = await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id, ct);
+        if (asset is null)
+            return NotFound();
+
+        var access = await CheckAccessAsync(asset, ct);
+        if (access.Refused)
+            return Forbid();
+
+        var path = await FindVariantPathAsync(id, width, ct);
+        if (path is null && BlogDbConnectionString.UsesReadConnection(configuration, HttpContext))
+        {
+            // The replica may not have replayed the rows yet, and a browser does not fall back from srcset to src.
+            using (PrimaryRefill.Begin())
+                path = await FindVariantPathAsync(id, width, ct);
+        }
+
+        return path is null ? NotFound() : ServeFile(id, path, "image/webp", access.IsPublic);
+    }
+
+    private Task<string?> FindVariantPathAsync(Guid id, int width, CancellationToken ct) =>
+        db.MediaVariants.AsNoTracking()
+            .Where(v => v.MediaAssetId == id && v.Width == width)
+            .Select(v => v.FilePath)
+            .FirstOrDefaultAsync(ct);
+
+    /// <summary>Who may see the files of an asset, and whether a shared cache may keep them.</summary>
+    private sealed record MediaAccess(bool Refused, bool IsPublic);
+
+    private async Task<MediaAccess> CheckAccessAsync(MediaAsset asset, CancellationToken ct)
+    {
         // Only the owning post's status decides who may see the file: a projection, not the Post
         // row with its Markdown (up to 200,000 characters) and search vector, on every image request.
         PostStatus? ownerStatus = null;
@@ -78,34 +120,38 @@ public partial class MediaController(IMediaService mediaService, IFileStorage fi
             if (ownerStatus is { } status && status != PostStatus.Published)
             {
                 if (!User.IsInRole("Admin") && !User.IsInRole("Editor"))
-                    return Forbid();
+                    return new MediaAccess(Refused: true, IsPublic: false);
             }
         }
 
+        var isPublic = asset.Scope == MediaAssetScope.Global
+            || ownerStatus == PostStatus.Published;
+        return new MediaAccess(Refused: false, isPublic);
+    }
+
+    private IActionResult ServeFile(Guid assetId, string filePath, string contentType, bool isPublic)
+    {
         Stream stream;
         try
         {
-            stream = fileStorage.OpenRead(asset.FilePath);
+            stream = fileStorage.OpenRead(filePath);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             // A row without its file (a lost volume, a manual delete): a missing image, not a server
             // fault. A Warning so an operator notices; never an Error. Only reached once the access
             // rules above have passed, so a caller who may not see the asset learns nothing.
-            LogFileMissing(asset.Id, asset.FilePath);
+            LogFileMissing(assetId, filePath);
             return NotFound();
         }
 
         Response.Headers["X-Content-Type-Options"] = "nosniff";
 
-        var isPublic = asset.Scope == MediaAssetScope.Global
-            || ownerStatus == PostStatus.Published;
-
         Response.Headers.CacheControl = isPublic
             ? "public, max-age=86400"
             : "no-store";
 
-        return File(stream, asset.ContentType);
+        return File(stream, contentType);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Media asset {AssetId} has no file at {FilePath}")]

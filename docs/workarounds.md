@@ -521,6 +521,20 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Upgrade check, .NET SDK:** the two target names and two property names are the SDK's private ones. A rename fails the build itself, with a message naming W-108 (`_CroftCheckStylesheetsAreMinified`, on the public `Build` and `Publish` targets); run both tests on every SDK update all the same. If the SDK gains its own CSS minification, or a documented hook before fingerprinting, use that and retire W-108.
 - **Upgrade check, `ESBuild.MSBuild`:** the build runs the binary only if it matches the SHA-256 pinned in the targets file, so a bump fails until the pins are updated. Update the pinned hashes after comparing with npm: download `@esbuild/<platform>` of the same esbuild version for linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64 and win32-arm64, unpack (never run) them, and compare each binary's `sha256sum` with the package's `tools/` file. Any difference: stop, do not take the package. Renovate never merges this package by itself.
 
+### W-109: WebP variants are encoded without a colour profile
+
+- **Library:** SkiaSharp 4.159.0: the WebP encoder writes an ICC profile (a `VP8X` wrapper with `ICCP`, about 600 bytes) for a bitmap tagged sRGB, which is what an untagged WebP already means. On small variants the profile was more than half the file.
+- **Our code:** `ImageVariants.Encode` encodes the pixels through `SKPixmap.WithColorSpace(null)`.
+- **Fails without it:** `MediaVariantTests.APhotoLikePng_GetsTheSixWidths_EachSmallerThanTheOriginal` (no `ICCP` chunk) and `APngSource_StoresTheSmallerOfTheLosslessAndTheLossy90Encoding`.
+- **Upgrade check:** after a SkiaSharp upgrade, encode an sRGB-tagged bitmap and look for `ICCP`.
+
+### W-111: EXIF orientation is applied by hand
+
+- **Library:** SkiaSharp 4.159.0: `SKCodec.GetPixels` (and `SKBitmap.Decode`) return the stored pixels and ignore the file's EXIF orientation, which is only reported in `SKCodec.EncodedOrigin`. SkiaSharp does not expose Skia's matrix for it.
+- **Our code:** `ImageVariants.Decode` turns the bitmap (`Turn`, the matrix per `SKEncodedOrigin`) and `UprightSize` swaps the recorded width and height.
+- **Fails without it:** `MediaVariantTests.AnExifRotatedJpeg_IsRecordedAndScaledUpright`: a phone photo's variants come out sideways.
+- **Upgrade check:** after a SkiaSharp upgrade, decode an orientation-6 JPEG without `Turn` and see whether the pixels are already upright (then `Turn` would rotate them twice).
+
 ## Tier C: values tuned from measurements; re-measure on an upgrade
 
 ### W-052: Circuit retention (20 circuits, 60 s)

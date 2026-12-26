@@ -72,11 +72,14 @@ public static class BlogDbConnectionString
     public static string ForRequest(IConfiguration configuration, IHttpContextAccessor httpContextAccessor)
     {
         ArgumentNullException.ThrowIfNull(httpContextAccessor);
-        return !string.IsNullOrWhiteSpace(configuration["Database:ReadHost"])
-                && PublicReadRequest.IsAnonymousRead(httpContextAccessor.HttpContext)
+        return UsesReadConnection(configuration, httpContextAccessor.HttpContext)
             ? Read(configuration).ConnectionString
             : Build(configuration).ConnectionString;
     }
+
+    /// <summary>Whether this request's queries go to the read connection (<see cref="ForRequest"/>).</summary>
+    public static bool UsesReadConnection(IConfiguration configuration, HttpContext? context) =>
+        !string.IsNullOrWhiteSpace(configuration["Database:ReadHost"]) && PublicReadRequest.IsAnonymousRead(context);
 
     /// <summary>An unset setting keeps its default; anything else must be an integer at or above <paramref name="minimum"/>.</summary>
     private static int ReadSetting(IConfiguration configuration, string name, int defaultValue, int minimum)
