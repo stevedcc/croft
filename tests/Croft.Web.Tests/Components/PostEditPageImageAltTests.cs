@@ -5,6 +5,7 @@ using Croft.Shared.Enums;
 using Croft.Web.Components.Admin;
 using Croft.Web.Components.Pages.Admin;
 using Croft.Web.Services;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -69,6 +70,27 @@ public class PostEditPageImageAltTests : BlogBunitContext
             cut.FindAll(".md-alt__line").Select(line => line.TextContent.Trim()).Should().Equal(
                 "1 image needs a description (line 3).",
                 "1 image has no description (line 4). Leave it empty only if it is decorative."));
+    }
+
+    [Fact]
+    public async Task WithTheFeedbackTabOpen_TooDeeplyNestedText_LeavesThePageRendered_AndACorrectionWarnsAgain()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 20, 9, 0, 0, TimeSpan.Zero));
+        Services.AddSingleton<TimeProvider>(clock);
+        Services.GetRequiredService<NavigationManager>().NavigateTo("admin/posts/new?tab=feedback");
+        var cut = Render<PostEditPage>();
+        cut.FindAll(".markdown-body").Should().BeEmpty("the Preview, which parses the same text, is not the open tab");
+
+        async Task TypeAsync(string text, int timers, params string[] counts)
+        {
+            cut.Find("textarea[aria-label='Markdown']").Input(text);
+            await clock.AdvanceAsync(TimeSpan.FromMilliseconds(150), expectTimers: timers);
+            await cut.WaitForAssertionAsync(() => Counts(cut).Should().Equal(counts));
+        }
+
+        await TypeAsync("![a.png](/a)", 1, "1 image needs a description", "");
+        await TypeAsync(new string('>', 200) + " ![a.png](/a)", 2, "", "");
+        await TypeAsync("> ![a.png](/a)", 3, "1 image needs a description", "");
     }
 
     private static List<string> Counts(IRenderedComponent<PostEditPage> cut) =>

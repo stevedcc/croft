@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Croft.Shared.Markdown;
@@ -46,7 +47,6 @@ public static partial class ImageAltText
 
     private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
-
     public static ImageInsertion Insertion(string url, string? storedAlt)
     {
         if (string.IsNullOrWhiteSpace(storedAlt))
@@ -61,10 +61,24 @@ public static partial class ImageAltText
     /// <summary>The images in <paramref name="markdown"/> whose alt text is the placeholder or a file name, or empty.</summary>
     public static ImageAltReport Check(string markdown)
     {
-        var needsDescription = new List<int>();
-        var noDescription = new List<int>();
+        // WORKAROUND(W-112, Markdig): parsing or rendering input nested beyond its depth limit throws, and this runs during the editor's render
+        try
+        {
+            return CheckImages(markdown);
+        }
+        catch (ArgumentException exception) when (exception.Message.Contains("depth limit exceeded", StringComparison.Ordinal))
+        {
+            return ImageAltReport.None;
+        }
+        // END WORKAROUND(W-112)
+    }
+
+    private static ImageAltReport CheckImages(string markdown)
+    {
+        List<int> needsDescription = [];
+        List<int> noDescription = [];
         var writer = new StringWriter();
-        var renderer = new HtmlRenderer(writer) { EnableHtmlForInline = false, EnableHtmlEscape = false };
+        var renderer = new HtmlRenderer(writer);
         Pipeline.Setup(renderer);
 
         var line = 1;
@@ -72,12 +86,21 @@ public static partial class ImageAltText
         foreach (var image in Markdown.Parse(markdown, Pipeline).Descendants<LinkInline>()
                      .Where(IsShownAsImage).OrderBy(image => image.Span.Start))
         {
-            line += markdown.AsSpan(counted, image.Span.Start - counted).Count('\n');
+            // As the renderer writes it: an unsafe URL gives text, a video or audio URL a player, neither an img.
+            writer.GetStringBuilder().Clear();
+            renderer.Write(image);
+            var html = writer.ToString();
+            if (!html.StartsWith("<img ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // "\r\n", "\n" and a lone "\r" each end a line.
+            var between = markdown.AsSpan(counted, image.Span.Start - counted);
+            line += between.Count('\n') + between.Count('\r') - between.Count("\r\n");
             counted = image.Span.Start;
 
-            writer.GetStringBuilder().Clear();
-            renderer.WriteChildren(image);
-            var alt = writer.ToString().Trim();
+            var alt = WebUtility.HtmlDecode(AltAttribute().Match(html).Groups[1].Value).Trim();
             if (alt.Length == 0)
             {
                 noDescription.Add(line);
@@ -99,7 +122,7 @@ public static partial class ImageAltText
                 " Leave it empty only if it is decorative.", " Leave them empty only if they are decorative."));
     }
 
-    /// <summary>An image inside another image's alt text is only text there.</summary>
+    /// <summary>An image inside another image's alt text, or inside a link with an unsafe URL, is only text there.</summary>
     private static bool IsShownAsImage(LinkInline link)
     {
         if (!link.IsImage)
@@ -109,7 +132,7 @@ public static partial class ImageAltText
 
         for (var parent = link.Parent; parent is not null; parent = parent.Parent)
         {
-            if (parent is LinkInline { IsImage: true })
+            if (parent is LinkInline outer && (outer.IsImage || !SafeLinkExtension.IsSafeUrl(outer.Url)))
             {
                 return false;
             }
@@ -136,6 +159,10 @@ public static partial class ImageAltText
             FormattableString.Invariant($"{images} {(images == 1 ? "image " + one : "images " + many)}"),
             FormattableString.Invariant($" ({(lines.Count == 1 ? "line" : "lines")} {string.Join(", ", lines)}).{(images == 1 ? oneAdvice : manyAdvice)}"));
     }
+
+    /// <summary>The alt attribute of an img element; its value is HTML-encoded, so it holds no quote.</summary>
+    [GeneratedRegex(" alt=\"([^\"]*)\"")]
+    private static partial Regex AltAttribute();
 
     /// <summary>One line, every ASCII punctuation character backslash-escaped (Markdown then reads each one literally).</summary>
     private static string Escape(string alt)

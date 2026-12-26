@@ -366,12 +366,19 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `PostEditorFormTests` (the 15-category test) and E2E `AccessibilityTests`.
 - **Upgrade check:** re-run both after a MudBlazor upgrade. **Re-checked on 11.0 RC 2 (16a):** MudBlazor 9.11 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
 
-### W-108: The Markdown box is focused before the media picker opens
+### W-110: The Markdown box is focused before the media picker opens
 
 - **Library:** MudBlazor's dialog focus trap saves `document.activeElement` when the dialog opens and focuses it again when the trap is torn down, which is after the code awaiting the dialog's result has run.
 - **Our code:** `PostEditPage.InsertFromLibraryAsync` focuses the Markdown box before it shows the picker, so what the trap restores is the box; the picked image's Markdown is inserted and selected whichever runs first. It follows that Cancel also leaves the focus in the box, not on "Insert from library".
 - **Fails without it:** E2E `ImageAltTextTests` (`LibraryImage*`, `CancellingTheLibraryDialog_*`).
 - **Upgrade check:** after a MudBlazor bump, remove the call and run those tests; if they pass, delete it.
+
+### W-112: The editor's alt text check swallows Markdig's depth limit
+
+- **Library:** Markdig throws `ArgumentException` ("... too deeply nested - depth limit exceeded ...") for input nested beyond its limit (about 128 levels), from `Markdown.Parse` for nested blocks and from rendering for deeply nested inlines.
+- **Our code:** `ImageAltText.Check` runs during the editor's render, on every tab, with no error boundary above it, so it catches that one exception (by its message) and reports nothing.
+- **Fails without it:** `ImageAltTextCheckTests.TooDeeplyNested*`, `PostEditPageImageAltTests.WithTheFeedbackTabOpen_*`.
+- **Upgrade check:** after a Markdig bump, run those tests: they also fail if the exception's type or message changes.
 
 ### W-038: The data grid's page-size selector hidden
 

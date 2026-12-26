@@ -69,6 +69,17 @@ public class ImageAltWarningTests : WebTest
         await Expect(Statuses).ToHaveTextAsync(["1 image needs a description", "1 image has no description"]);
         await Expect(Page.Locator(".md-alt [role=status][data-was-there]")).ToHaveCountAsync(2);
         await Expect(Page.Locator(".md-alt__icon")).ToHaveCountAsync(2);
+        // A blank svg has the class too: each icon must have something drawn, in the text's colour.
+        var drawn = await Page.Locator(".md-alt__icon").EvaluateAllAsync<bool[]>(
+            """
+            icons => icons.map(icon => {
+                const box = icon.getBoundingClientRect(), drawing = icon.getBBox();
+                const colour = getComputedStyle(icon.closest('.md-alt')).color;
+                return box.width > 0 && box.height > 0 && drawing.width > 0 && drawing.height > 0
+                    && [...icon.querySelectorAll('path:not([fill=none])')].some(path => getComputedStyle(path).fill === colour)
+                    && getComputedStyle(icon).fill === colour; })
+            """);
+        Assert.That(drawn, Has.Length.EqualTo(2).And.All.True, "each icon is drawn, in the colour of the warning's text");
 
         if (theme == "dark")
         {
