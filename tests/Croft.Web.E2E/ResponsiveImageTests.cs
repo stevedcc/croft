@@ -14,12 +14,14 @@ public class ResponsiveImageTests : WebTest
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private sealed record Seeded(string Slug, Guid Banner, Guid Body);
+    private sealed record Seeded(string Slug, Guid Banner, Guid Body, string ListSlug, Guid ListBanner);
 
     // The featured card and the hero are cropped from 2.33:1 art, so the phone needs more pixels than its width: 1280, not 960.
-    [TestCase(412, 823, 1.75f, 1280, 960)]
-    [TestCase(1350, 940, 1f, 1280, 960)]
-    public async Task TheBrowser_DownloadsTheWidthTheSurfaceNeeds_AndNothingShifts(int width, int height, float dpr, int bannerWidth, int bodyWidth)
+    // A list card's thumbnail is cropped to a tall box: 960 on the phone, where 1280 would be waste.
+    [TestCase(412, 823, 1.75f, 1280, 960, 960)]
+    [TestCase(1350, 940, 1f, 1280, 960, 640)]
+    public async Task TheBrowser_DownloadsTheWidthTheSurfaceNeeds_AndNothingShifts(
+        int width, int height, float dpr, int bannerWidth, int bodyWidth, int listWidth)
     {
         var post = await SeedAsync();
         // One scope for the whole visit: a wrong width on the home page must not hide what the post page does.
@@ -32,21 +34,25 @@ public class ResponsiveImageTests : WebTest
         await using (var home = await Browser.NewContextAsync(options))
         {
             var page = await home.NewPageAsync();
-            var requested = RecordMediaRequests(page, post);
+            var requested = RecordMediaRequests(page, post.Banner, post.Body);
+            var listRequested = RecordMediaRequests(page, post.ListBanner);
             await page.GotoAsync(BaseUrl);
             var card = page.Locator($".post-card--featured a[href='/post/{post.Slug}'] img");
             var natural = await NaturalWidthAsync(card);
+            var listNatural = await NaturalWidthAsync(page.Locator($".post-card--list a[href='/post/{post.ListSlug}'] img"));
             await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
             TestContext.Progress.WriteLine($"{width}px home: requested {string.Join(' ', requested)}");
 
             Assert.That(natural, Is.GreaterThan(0), "the featured image loaded");
             Assert.That(requested, Is.EqualTo((string[])[$"/api/media/{post.Banner}/{bannerWidth}.webp"]), "the featured card's image");
+            Assert.That(listNatural, Is.GreaterThan(0), "the list card's image loaded");
+            Assert.That(listRequested, Is.EqualTo((string[])[$"/api/media/{post.ListBanner}/{listWidth}.webp"]), "the list card's image");
         }
 
         await using var context = await Browser.NewContextAsync(options);
         var reader = await context.NewPageAsync();
         await reader.AddInitScriptAsync(ShiftObserver);
-        var requests = RecordMediaRequests(reader, post);
+        var requests = RecordMediaRequests(reader, post.Banner, post.Body);
         // The body image is held back until the reader has reached it, so a layout that reserved no room for it must shift then.
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await reader.RouteAsync($"**/api/media/{post.Body}**", async route =>
@@ -100,14 +106,14 @@ public class ResponsiveImageTests : WebTest
         })()
         """;
 
-    /// <summary>The paths of this post's media that the page asked for, in order.</summary>
-    private static List<string> RecordMediaRequests(IPage page, Seeded post)
+    /// <summary>The paths of these media that the page asked for, in order.</summary>
+    private static List<string> RecordMediaRequests(IPage page, params Guid[] media)
     {
         var requested = new List<string>();
         page.Request += (_, request) =>
         {
             var path = new Uri(request.Url).AbsolutePath;
-            if (path.Contains(post.Banner.ToString(), StringComparison.Ordinal) || path.Contains(post.Body.ToString(), StringComparison.Ordinal))
+            if (media.Any(id => path.Contains(id.ToString(), StringComparison.Ordinal)))
             {
                 requested.Add(path);
             }
@@ -123,7 +129,8 @@ public class ResponsiveImageTests : WebTest
     }
 
     /// <summary>A published post, newest so that the home page features it, with a 2400 x 1030 banner and a 2400 x 1500 image far down
-    /// its body; returns once the API reports the variants.</summary>
+    /// its body, and an older one with a banner of the same size, which the home page lists; returns once the API reports the
+    /// variants.</summary>
     private async Task<Seeded> SeedAsync()
     {
         using var client = MockIdpApi.CreateClient();
@@ -132,21 +139,31 @@ public class ResponsiveImageTests : WebTest
         var body = await MockIdpApi.UploadImageAsync(client, ApiUrl, "responsive-chart.png", Png(2400, 1500), token);
         // Far past Chromium's lazy-loading margin (1250 px, 2500 on a slow connection).
         var filler = string.Join("\n\n", Enumerable.Range(1, 150).Select(i => $"Paragraph {i} of the text that comes before the chart."));
+        var listBanner = await MockIdpApi.UploadImageAsync(client, ApiUrl, "responsive-list.png", Png(2400, 1030), token);
+        var (_, listSlug) = await PublishAsync(client, token, "An older post", "Its text.", listBanner, DateTime.UtcNow.AddSeconds(-2));
         var markdown = $"{filler}\n\n![chart](/api/media/{body})\n\nThe paragraph after the chart.\n\n{filler}";
-        using var created = await MockIdpApi.PostJsonAsync(client, ApiUrl, "/api/posts",
-            new CreatePostRequest($"Responsive images {Guid.NewGuid():N}", markdown, BannerImageId: banner), token);
-        var id = created.RootElement.GetProperty("id").GetGuid();
-        var slug = created.RootElement.GetProperty("slug").GetString()!;
-        using var published = await MockIdpApi.PostJsonAsync(client, ApiUrl, $"/api/posts/{id}/publish",
-            new PublishRequest(DateTime.UtcNow.AddSeconds(-1)), token);
+        var (_, slug) = await PublishAsync(client, token, "Responsive images", markdown, banner, DateTime.UtcNow.AddSeconds(-1));
 
         await Poll.UntilAsync(TimeSpan.FromSeconds(120), async () =>
         {
             var post = JsonSerializer.Deserialize<PostDto>(await client.GetStringAsync($"{ApiUrl}/api/posts/{slug}"), JsonOptions)!;
-            return post.BannerImage?.Sizes is { VariantWidths.Count: > 0 } && post.Images is [{ Sizes.VariantWidths.Count: > 0 }];
-        }, $"the variants of both images of {slug}", pollMs: 500);
+            var listed = JsonSerializer.Deserialize<PostDto>(await client.GetStringAsync($"{ApiUrl}/api/posts/{listSlug}"), JsonOptions)!;
+            return post.BannerImage?.Sizes is { VariantWidths.Count: > 0 } && post.Images is [{ Sizes.VariantWidths.Count: > 0 }]
+                && listed.BannerImage?.Sizes is { VariantWidths.Count: > 0 };
+        }, $"the variants of the images of {slug} and {listSlug}", pollMs: 500);
 
-        return new Seeded(slug, banner, body);
+        return new Seeded(slug, banner, body, listSlug, listBanner);
+    }
+
+    private async Task<(Guid Id, string Slug)> PublishAsync(
+        HttpClient client, string token, string title, string markdown, Guid banner, DateTime publishedAt)
+    {
+        using var created = await MockIdpApi.PostJsonAsync(client, ApiUrl, "/api/posts",
+            new CreatePostRequest($"{title} {Guid.NewGuid():N}", markdown, BannerImageId: banner), token);
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        using var published = await MockIdpApi.PostJsonAsync(client, ApiUrl, $"/api/posts/{id}/publish",
+            new PublishRequest(publishedAt), token);
+        return (id, created.RootElement.GetProperty("slug").GetString()!);
     }
 
     /// <summary>A gradient with a little noise, like a photograph: a PNG of a few megabytes whose WebP copies are far smaller.</summary>

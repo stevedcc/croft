@@ -31,7 +31,7 @@ public class ResponsiveImageMarkupTests : BlogBunitContext
     [InlineData(ImageSurface.FeaturedCard,
         "(max-width: 959.98px) max(100vw - 32px, min(75vw - 24px, 420px) * 2.3301), max(min(100vw - 56px, clamp(1280px, 1280px + (100vw - 1440px) * 3 / 14, 1520px)), 420px * 2.3301)", null, "high")]
     [InlineData(ImageSurface.ListCard,
-        "(max-width: 959.98px) max(34vw, 240px * 2.3301), max(min(34vw, 436px), 190px * 2.3301)", null, null)]
+        "(max-width: 959.98px) max(34vw, 232px * 2.3301), max(min(34vw, 436px), 190px * 2.3301)", null, null)]
     [InlineData(ImageSurface.PostHero,
         "(max-width: 959.98px) max(100vw - 32px, 300px * 2.3301), max(min(100vw - 56px, clamp(1280px, 1280px + (100vw - 1440px) * 3 / 14, 1520px)), 400px * 2.3301)", null, "high")]
     [InlineData(ImageSurface.RelatedThumbnail,

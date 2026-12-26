@@ -54,7 +54,7 @@ public static class ResponsiveImage
         return surface switch
         {
             ImageSurface.FeaturedCard => $"(max-width: 959.98px) max(100vw - 32px, min(75vw - 24px, 420px) * {r}), max(min(100vw - 56px, {ContentCap}), 420px * {r})",
-            ImageSurface.ListCard => $"(max-width: 959.98px) max(34vw, 240px * {r}), max(min(34vw, 436px), 190px * {r})",
+            ImageSurface.ListCard => $"(max-width: 959.98px) max(34vw, 232px * {r}), max(min(34vw, 436px), 190px * {r})",
             ImageSurface.PostHero => $"(max-width: 959.98px) max(100vw - 32px, 300px * {r}), max(min(100vw - 56px, {ContentCap}), 400px * {r})",
             ImageSurface.RelatedThumbnail => $"(max-width: 959.98px) max(100vw - 32px, (56.25vw - 18px) * {r}), max(270px, 152px * {r})",
             ImageSurface.Body => $"(max-width: 959.98px) min(100vw - 32px, {w}px), min(100vw - 56px, {ReadingCap}, {w}px)",
