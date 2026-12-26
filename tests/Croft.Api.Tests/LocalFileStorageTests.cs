@@ -40,6 +40,28 @@ public class LocalFileStorageTests : IDisposable
             "nothing knows the name of a half-written file, so nothing could delete it later");
     }
 
+    [Fact]
+    public async Task SaveAsync_WhoseLastFlushFails_LeavesNoFile()
+    {
+        var storage = new LocalFileStorage(Path.Combine(_parent, "uploads")) { CreateFile = path => new FailsOnClose(path) };
+
+        var save = () => storage.SaveAsync(new MemoryStream([1, 2, 3]), "partial.webp", "image/webp", "variants");
+
+        await save.Should().ThrowAsync<IOException>();
+        Directory.GetFiles(Path.Combine(_parent, "uploads", "variants")).Should().BeEmpty(
+            "a file smaller than the buffer only reaches the disk when the stream is closed, so it may be truncated");
+    }
+
+    /// <summary>A file whose closing flush fails, as it does on a full disk.</summary>
+    private sealed class FailsOnClose(string path) : FileStream(path, FileMode.Create, FileAccess.Write)
+    {
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            throw new IOException("No space left on device");
+        }
+    }
+
     /// <summary>A source that gives one byte and then fails, as a write does on a full disk.</summary>
     private sealed class FailsAfterOneByte : MemoryStream
     {

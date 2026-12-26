@@ -2,6 +2,10 @@ namespace Croft.Api.Services;
 
 public class LocalFileStorage(string basePath) : IFileStorage
 {
+    /// <summary>Opens the file that a save writes to; replaced only by the test of a failing final flush.</summary>
+    internal Func<string, Stream> CreateFile { get; init; } =
+        static path => new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+
     public async Task<string> SaveAsync(Stream data, string fileName, string contentType, string storagePath, CancellationToken ct = default)
     {
         var directory = Path.Combine(basePath, storagePath);
@@ -14,8 +18,10 @@ public class LocalFileStorage(string basePath) : IFileStorage
         var written = false;
         try
         {
-            await using var fileStream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-            await data.CopyToAsync(fileStream, ct);
+            await using (var fileStream = CreateFile(fullPath))
+                await data.CopyToAsync(fileStream, ct);
+
+            // Only after the close: a file smaller than the buffer reaches the disk in that last flush.
             written = true;
         }
         finally
