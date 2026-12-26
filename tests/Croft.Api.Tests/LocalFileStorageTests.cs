@@ -31,6 +31,43 @@ public class LocalFileStorageTests : IDisposable
     private LocalFileStorage Storage() => new(Path.Combine(_parent, "uploads"));
 
     [Fact]
+    public async Task SaveAsync_ThatFailsPartWay_LeavesNoFile()
+    {
+        var save = () => Storage().SaveAsync(new FailsAfterOneByte(), "partial.webp", "image/webp", "variants");
+
+        await save.Should().ThrowAsync<IOException>();
+        Directory.GetFiles(Path.Combine(_parent, "uploads", "variants")).Should().BeEmpty(
+            "nothing knows the name of a half-written file, so nothing could delete it later");
+    }
+
+    /// <summary>A source that gives one byte and then fails, as a write does on a full disk.</summary>
+    private sealed class FailsAfterOneByte : MemoryStream
+    {
+        private bool _given;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_given)
+                throw new IOException("No space left on device");
+
+            _given = true;
+            buffer.Span[0] = 1;
+            return ValueTask.FromResult(1);
+        }
+
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) =>
+            CopyByReadingAsync(destination, cancellationToken);
+
+        private async Task CopyByReadingAsync(Stream destination, CancellationToken cancellationToken)
+        {
+            var buffer = new byte[16];
+            int read;
+            while ((read = await ReadAsync(buffer, cancellationToken)) > 0)
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+        }
+    }
+
+    [Fact]
     public void OpenRead_AFileInsideTheBase_Opens()
     {
         using var stream = Storage().OpenRead("global/inside.txt");

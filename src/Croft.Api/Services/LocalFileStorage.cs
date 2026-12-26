@@ -11,8 +11,19 @@ public class LocalFileStorage(string basePath) : IFileStorage
         var uniqueName = $"{Guid.NewGuid():N}{Path.GetExtension(safeName)}";
         var fullPath = Path.Combine(directory, uniqueName);
 
-        await using var fileStream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-        await data.CopyToAsync(fileStream, ct);
+        var written = false;
+        try
+        {
+            await using var fileStream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+            await data.CopyToAsync(fileStream, ct);
+            written = true;
+        }
+        finally
+        {
+            // Only the caller of a save that succeeded learns the name: a half-written file (a full disk) would stay for good.
+            if (!written)
+                File.Delete(fullPath);
+        }
 
         var relativePath = Path.Combine(storagePath, uniqueName).Replace('\\', '/');
         return relativePath;
