@@ -87,7 +87,7 @@ public partial class MediaController(
             return Forbid();
 
         var path = await FindVariantPathAsync(id, width, ct);
-        if (path is null && PublicReadRequest.IsAnonymousRead(HttpContext) && !string.IsNullOrWhiteSpace(configuration["Database:ReadHost"]))
+        if (path is null && BlogDbConnectionString.UsesReadConnection(configuration, HttpContext))
         {
             // The replica may not have replayed the rows yet, and a browser does not fall back from srcset to src.
             using (PrimaryRefill.Begin())
