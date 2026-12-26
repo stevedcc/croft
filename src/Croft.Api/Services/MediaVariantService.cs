@@ -153,11 +153,15 @@ public sealed partial class MediaVariantService(
     private async Task WriteVariantsAsync(
         Guid id, SKData data, int originalLength, ImageHeader header, List<Variant> written, CancellationToken ct)
     {
+        var targets = ImageVariants.Targets(header.Width, header.Height);
+        if (targets.Count == 0)
+            return;
+
         using var source = await OnDedicatedThreadAsync(() => ImageVariants.Decode(data));
         if (source is null)
             return;
 
-        foreach (var size in ImageVariants.Targets(header.Width, header.Height))
+        foreach (var size in targets)
         {
             ct.ThrowIfCancellationRequested();
             var encoded = await OnDedicatedThreadAsync(() =>
