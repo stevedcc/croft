@@ -366,6 +366,20 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `PostEditorFormTests` (the 15-category test) and E2E `AccessibilityTests`.
 - **Upgrade check:** re-run both after a MudBlazor upgrade. **Re-checked on 11.0 RC 2 (16a):** MudBlazor 9.11 is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2.
 
+### W-110: The Markdown box is focused before the media picker opens
+
+- **Library:** MudBlazor's dialog focus trap saves `document.activeElement` when the dialog opens and focuses it again when the trap is torn down, which is after the code awaiting the dialog's result has run.
+- **Our code:** `PostEditPage.InsertFromLibraryAsync` focuses the Markdown box before it shows the picker, so what the trap restores is the box; the picked image's Markdown is inserted and selected whichever runs first. It follows that Cancel also leaves the focus in the box, not on "Insert from library".
+- **Fails without it:** E2E `ImageAltTextTests` (`LibraryImage*`, `CancellingTheLibraryDialog_*`).
+- **Upgrade check:** after a MudBlazor bump, remove the call and run those tests; if they pass, delete it.
+
+### W-112: The editor's alt text check swallows Markdig's depth limit
+
+- **Library:** Markdig throws `ArgumentException` ("... too deeply nested - depth limit exceeded ...") for input nested beyond its limit (about 128 levels), from `Markdown.Parse` for nested blocks and from rendering for deeply nested inlines.
+- **Our code:** `ImageAltText.Check` runs during the editor's render, on every tab, with no error boundary above it, so it catches that one exception (by its message) and reports nothing.
+- **Fails without it:** `ImageAltTextCheckTests.TooDeeplyNested*`, `PostEditPageImageAltTests.WithTheFeedbackTabOpen_*`.
+- **Upgrade check:** after a Markdig bump, run those tests: they also fail if the exception's type or message changes.
+
 ### W-038: The data grid's page-size selector hidden
 
 - **Library:** MudBlazor's rows-per-page selector renders as an unnamed ARIA combobox (serious axe `aria-input-field-name`).
@@ -498,6 +512,14 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Our code:** a direct `PackageReference` to `Microsoft.Bcl.Cryptography` 11.0.1 in `src/Croft.Api/Croft.Api.csproj` and `src/Croft.Web/Croft.Web.csproj` (the test projects get it through their project references).
 - **Fails without it:** `CI=true dotnet restore Croft.slnx` stops with NU1903.
 - **Upgrade check:** when `Microsoft.IdentityModel.Tokens` depends on 10.0.16, 11.0.1 or later, remove the two references, regenerate the lock files and run that restore.
+
+### W-108: the minified stylesheet takes the source's place before the static web asset is defined
+
+- **Library:** the .NET SDK's static web assets pipeline (11.0.101) has no step that transforms a stylesheet. It computes an asset's fingerprint, integrity value and ETag in `DefineStaticWebAssets` and compresses the file the asset names, so a file rewritten any later would be served with the old hash and stale `.br` and `.gz` files. Also, `DefineStaticWebAssets` takes a candidate from outside `wwwroot` as the file in `wwwroot` of the same relative path unless the candidate's `ContentRoot` metadata says otherwise.
+- **Our code:** `src/Croft.Web/MinifyCss.targets` (whole file): for `app.css` it swaps the `Content` item for the minified copy in `obj/.../mincss/` before `ResolveProjectStaticWebAssets`; for the scoped bundle it points `_ScopedCssOutputPath` and `_ScopedCssBundleContentRoot` at the minified copy between `BundleScopedCssFiles` and `ResolveBundledCssAssets`. Release builds only.
+- **Fails without it:** `PublishedCssTests` (opt-in, `dev/run-e2e.sh --published-css`; CI runs it) and `WebImageMinifiedCssContainerTests` (`Category=Container`).
+- **Upgrade check, .NET SDK:** the two target names and two property names are the SDK's private ones. A rename fails the build itself, with a message naming W-108 (`_CroftCheckStylesheetsAreMinified`, on the public `Build` and `Publish` targets); run both tests on every SDK update all the same. If the SDK gains its own CSS minification, or a documented hook before fingerprinting, use that and retire W-108.
+- **Upgrade check, `ESBuild.MSBuild`:** the build runs the binary only if it matches the SHA-256 pinned in the targets file, so a bump fails until the pins are updated. Update the pinned hashes after comparing with npm: download `@esbuild/<platform>` of the same esbuild version for linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64 and win32-arm64, unpack (never run) them, and compare each binary's `sha256sum` with the package's `tools/` file. Any difference: stop, do not take the package. Renovate never merges this package by itself.
 
 ### W-109: WebP variants are encoded without a colour profile
 

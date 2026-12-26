@@ -49,7 +49,7 @@
         {
             <DraftRestorePrompt FromLocalTime="@_restore.LocalTime" OnRestore="RestoreDraft" OnDiscard="DiscardDraftAsync" />
         }
-        <PostEditorForm @ref="_form" Model="_model" TagSuggestions="_tagSuggestions" IsPage="IsPage"
+        <PostEditorForm @ref="_form" Model="_model" ImageAlt="ImageAlt" TagSuggestions="_tagSuggestions" IsPage="IsPage"
                         DraftKey="@DraftKey" SavedStamp="@_savedStamp"
                         OnTagSuggestionsRequested="LoadTagSuggestionsAsync" CategorySearch="SearchCategoriesAsync"
                         Status="_status" SavedAt="_savedAt" Announcement="@_announcement" Slug="@_post?.Slug" OnModelChanged="ModelChangedAsync"
@@ -688,8 +688,7 @@
     {
         if (await UploadAsync(file) is { } asset)
         {
-            // The file name is the best alt text an upload has until the media library gets one.
-            await _form.InsertAtCursorAsync($"![{file.Name}]({asset.Url})");
+            await _form.InsertImageAsync(ImageAltText.Insertion(asset.Url, asset.AltText), fromUpload: true);
         }
     }
 
@@ -725,9 +724,12 @@
 
     private async Task InsertFromLibraryAsync()
     {
+        // WORKAROUND(W-110, MudBlazor): a dialog's focus trap gives the focus back, at teardown (after our insert), to whatever had it when the dialog opened
+        await _form.FocusMarkdownAsync();
+        // END WORKAROUND(W-110)
         if (await PickMediaAsync() is { } asset)
         {
-            await _form.InsertAtCursorAsync($"![{asset.AltText ?? string.Empty}]({asset.Url})");
+            await _form.InsertImageAsync(ImageAltText.Insertion(asset.Url, asset.AltText), fromUpload: false);
         }
     }
 
@@ -1031,6 +1033,27 @@
             }
 
             return _rendered;
+        }
+    }
+
+    private ImageAltReport _imageAlt = ImageAltReport.None;
+    private string? _imageAltCheckedFor;
+
+    // The alt text warnings follow the Preview's debounce: the text is parsed when it differs from the one
+    // last checked and no typing burst is in progress, never per keystroke. Separate from Rendered, which
+    // nothing reads while another tab than the Preview is shown.
+    private ImageAltReport ImageAlt
+    {
+        get
+        {
+            if (_imageAltCheckedFor is null
+                || (!_previewPending && !string.Equals(_imageAltCheckedFor, _model.MarkdownContent, StringComparison.Ordinal)))
+            {
+                _imageAltCheckedFor = _model.MarkdownContent;
+                _imageAlt = ImageAltText.Check(_imageAltCheckedFor);
+            }
+
+            return _imageAlt;
         }
     }
 

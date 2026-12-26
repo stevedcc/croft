@@ -2,6 +2,12 @@
   "version": 1,
   "dependencies": {
     "net11.0": {
+      "ESBuild.MSBuild": {
+        "type": "Direct",
+        "requested": "[0.28.1, )",
+        "resolved": "0.28.1",
+        "contentHash": "VfUCETtmX62o0DrvIuZy+wUuCxvP68+ZOvRxA1+Sk25wtElclkG24huel5YfoBwWK/PxN1XV6h12straszO71w=="
+      },
       "Markdig": {
         "type": "Direct",
         "requested": "[1.6.0, )",

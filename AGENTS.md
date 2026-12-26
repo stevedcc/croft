@@ -196,6 +196,15 @@ They **must be run** after any change to a Dockerfile, to `Croft.Shared/Migratio
 the final whole-branch review of a brief that touched any of those. A `--filter` replaces the
 default, so any filter you pass includes these categories if it matches them.
 
+**Published CSS (`Croft.Web.E2E`, brief 21b).** A Release build minifies `app.css` and the scoped
+CSS bundle (`src/Croft.Web/MinifyCss.targets`, esbuild from the `ESBuild.MSBuild` package). Debug
+builds, and so the three suites, serve the readable files. What covers the minified ones is the
+opt-in `PublishedCss` category, `dev/run-e2e.sh --published-css` (publishes a copy of the tree,
+compares the output with the sources, and runs the published Web app against one instance, about
+2 minutes), and the Web image test in the `Container` category. **Run both** after any change to
+`MinifyCss.targets`, to the version of `ESBuild.MSBuild`, to the .NET SDK, or to a stylesheet in a
+way that uses CSS the sources did not use before. CI runs both (the `e2e` and `image-tests` jobs).
+
 CSP measurements also run in Firefox and WebKit (`dev/run-e2e.sh --browser firefox --csp-enforced`, or
 `BROWSER=firefox|webkit` for a manual run): install them once with
 `node tests/Croft.Web.E2E/bin/Debug/net11.0/.playwright/package/cli.js install firefox webkit`. WebKit

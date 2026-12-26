@@ -42,6 +42,12 @@
           "NUnit3TestAdapter": "4.0.0"
         }
       },
+      "NUglify": {
+        "type": "Direct",
+        "requested": "[1.24.2, )",
+        "resolved": "1.24.2",
+        "contentHash": "ghiKHVEXG2aUlxDNj+t8cLonCuUfRj+dqcRa3PLIyM4LfQNKPsz0T+5hWwmkGudMfsfGd2JDSkvCN2qGEfwMrg=="
+      },
       "NUnit": {
         "type": "Direct",
         "requested": "[5.0.0, )",

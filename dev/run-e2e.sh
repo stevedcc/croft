@@ -4,7 +4,7 @@
 # fixture pins itself to its worker's instance for its lifetime — tests/Croft.Web.E2E/
 # WebTest.cs), then stops exactly the instances it started, also on failure or Ctrl+C.
 #
-# Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [-- <dotnet test args>]
+# Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [--published-css] [-- <dotnet test args>]
 #   --instances N       run N instances with N NUnit workers (default 3, chosen by
 #                       the 2026-10-10 item-4 measurements: N=1 229s, N=2 152s,
 #                       N=3 130s, N=4 135s suite wall; N=2 is >10% off the best)
@@ -33,6 +33,11 @@
 #                       behind the Web app's back and reads the page at once, which a cache that is
 #                       up to a minute stale would turn into a lottery. A plain run does this pass
 #                       itself, after the default-branding pass.
+#   --published-css     run only the PublishedCss category (brief 21b: the CSS of a real Release publish
+#                       is minified, and the published app serves it). It starts one instance
+#                       (--instances is ignored), stops that instance's own Debug Web app to free its
+#                       port, and hands the test the environment start-local.sh gives the Web app, so
+#                       the test can run the published app there. No second or third pass.
 #   -- ...              passed to `dotnet test` verbatim (e.g. --filter "...")
 #
 # Instances start sequentially on purpose: every start-local.sh invocation builds the
@@ -66,16 +71,18 @@ FIRST_INSTANCE=1
 CSP_ENFORCED=0
 DEFAULT_BRANDING=0
 OUTPUT_CACHE=0
+PUBLISHED_CSS=0
 BROWSER_NAME=""
 DOTNET_ARGS=()
 usage() {
-    echo "Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [-- <dotnet test args>]"
+    echo "Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [--published-css] [-- <dotnet test args>]"
     echo "  --instances N       N isolated instances and N NUnit workers (default 3)"
     echo "  --first-instance K  start instances K..K+N-1 (default 1)"
     echo "  --browser NAME      chromium (default), firefox or webkit"
     echo "  --csp-enforced      only the CspTests category, on explicitly-enforced instances"
     echo "  --default-branding  only the DefaultBranding category, on instances with no branding folder"
     echo "  --output-cache      only the OutputCache category, on instances with the page output cache on"
+    echo "  --published-css     only the PublishedCss category, against a published Release Web app"
     echo "  -- ...              passed to dotnet test verbatim"
 }
 while [ $# -gt 0 ]; do
@@ -86,6 +93,7 @@ while [ $# -gt 0 ]; do
         --csp-enforced) CSP_ENFORCED=1 ;;
         --default-branding) DEFAULT_BRANDING=1 ;;
         --output-cache) OUTPUT_CACHE=1 ;;
+        --published-css) PUBLISHED_CSS=1 ;;
         --) shift; DOTNET_ARGS=("$@"); break ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -112,7 +120,7 @@ fi
 # A plain run (no mode flag, no explicit dotnet test arguments) finishes with the default-branding
 # pass; any filtered or special run does not.
 SECOND_PASS=0
-if [ "$CSP_ENFORCED" -eq 0 ] && [ "$DEFAULT_BRANDING" -eq 0 ] && [ "$OUTPUT_CACHE" -eq 0 ] && [ "${#DOTNET_ARGS[@]}" -eq 0 ] \
+if [ "$CSP_ENFORCED" -eq 0 ] && [ "$DEFAULT_BRANDING" -eq 0 ] && [ "$OUTPUT_CACHE" -eq 0 ] && [ "$PUBLISHED_CSS" -eq 0 ] && [ "${#DOTNET_ARGS[@]}" -eq 0 ] \
     && { [ -z "$BROWSER_NAME" ] || [ "$BROWSER_NAME" = chromium ]; }; then
     SECOND_PASS=1
 fi
@@ -139,6 +147,15 @@ else
     export Croft__Web__OutputCache__Duration="${Croft__Web__OutputCache__Duration-00:00:00}"
     export Croft__Web__OutputCache__FeedDuration="${Croft__Web__OutputCache__FeedDuration-00:00:00}"
     unset E2E_OUTPUT_CACHE
+fi
+if [ "$PUBLISHED_CSS" -eq 1 ]; then
+    INSTANCES=1
+    export E2E_PUBLISHED_CSS=1
+    if [ "${#DOTNET_ARGS[@]}" -eq 0 ]; then
+        DOTNET_ARGS=(--filter "Category=PublishedCss")
+    fi
+else
+    unset E2E_PUBLISHED_CSS
 fi
 positive_int() {
     case "$1" in ''|*[!0-9]*|0) return 1 ;; esac
@@ -332,7 +349,8 @@ export E2E_FIRST_INSTANCE="$FIRST_INSTANCE"
 
 # CircuitAdmissionTests starts a Web instance of its own and signs staff in on it (circuits are
 # for signed-in staff only, brief 13a), so the test process needs the sign-in settings the
-# instances got. start-local.sh has created .env by now; only these three keys are passed on,
+# instances got. start-local.sh has created .env by now; only these four keys are passed on (the
+# fourth, Analytics__IngestKey, for the published Web app of --published-css),
 # loaded the way start-local.sh loads .env (values may contain semicolons) and with the same
 # precedence: a variable already set and non-empty in the environment is never overwritten by
 # .env (PRESET_KEYS snapshots it before the loop, so a repeat inside .env still takes the last line).
@@ -345,13 +363,39 @@ if [ -f "$ROOT/.env" ]; then
     done < <(compgen -e)
     while IFS='=' read -r key value; do
         case "$key" in
-            Oidc__Authority|Oidc__ClientId|Oidc__ClientSecret)
+            Oidc__Authority|Oidc__ClientId|Oidc__ClientSecret|Analytics__IngestKey)
                 case "$PRESET_KEYS" in
                     *" $key "*) continue ;;
                 esac
                 export "$key=$value" ;;
         esac
     done < "$ROOT/.env"
+fi
+
+if [ "$PUBLISHED_CSS" -eq 1 ]; then
+    # The test runs the published Web app on this instance's Web port, in the place of the Debug
+    # one: stop that one (only it, by its PID file) and pass on what start-local.sh gave it.
+    instance_params e2e "$FIRST_INSTANCE"
+    kill "$(cat "$INSTANCE_WEB_PID")"
+    rm -f "$INSTANCE_WEB_PID"
+    for _ in {1..30}; do
+        port_listening "$INSTANCE_WEB_PORT" || break
+        sleep 1
+    done
+    if port_listening "$INSTANCE_WEB_PORT"; then
+        echo "The instance's Web app still listens on :$INSTANCE_WEB_PORT" >&2
+        exit 1
+    fi
+    set -a
+    # instance_params needs the database from .env to derive the Web database's connection string.
+    ConnectionStrings__BlogDb="${ConnectionStrings__BlogDb:-$(sed -n 's/^ConnectionStrings__BlogDb=//p' .env | tail -n 1)}"
+    instance_params e2e "$FIRST_INSTANCE"
+    ConnectionStrings__WebDb="$INSTANCE_WEB_CONN"
+    ApiBaseUrl="$INSTANCE_API_BASE_URL"
+    Blog__BaseUrl="http://localhost:$INSTANCE_WEB_PORT/"
+    Blog__BrandingPath="${BLOG_BRANDING_PATH-$ROOT/branding.example}"
+    Blog__SiteFilesPath="${BLOG_SITE_FILES_PATH-$ROOT/site-files.example}"
+    set +a
 fi
 
 echo ""
@@ -363,6 +407,7 @@ LOG_MODE=""
 [ "$CSP_ENFORCED" -eq 1 ] && LOG_MODE="-csp-enforced"
 [ "$DEFAULT_BRANDING" -eq 1 ] && LOG_MODE="-default-branding"
 [ "$OUTPUT_CACHE" -eq 1 ] && LOG_MODE="-output-cache"
+[ "$PUBLISHED_CSS" -eq 1 ] && LOG_MODE="-published-css"
 RUN_LOG="/tmp/blog-e2e-run-${FIRST_INSTANCE}-${LAST_INSTANCE}${LOG_MODE}.log"
 set +e
 dotnet test tests/Croft.Web.E2E --no-build "${DOTNET_ARGS[@]}" -- "NUnit.NumberOfTestWorkers=$INSTANCES" 2>&1 | tee "$RUN_LOG"

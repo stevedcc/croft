@@ -1,5 +1,6 @@
 @using System.Globalization
 @using Croft.Shared
+@using Croft.Web.Services
 @inject IJSRuntime JS
 
 @* The markdown editor (spec §6.2/§7.4): a textarea with a toolbar whose inserts go at the caret
@@ -26,6 +27,7 @@
     </div>
     <textarea class="md-editor__textarea" aria-label="Markdown" rows="18" data-draft-field="body"
               @ref="_textarea" value="@_renderedValue" @oninput="OnInput"></textarea>
+    <ImageAltWarnings Report="ImageAlt" />
     @if (Value.Length > CountVisibilityThreshold)
     {
         <p class="md-editor__count">@CountText</p>
@@ -41,6 +43,9 @@
     [Parameter] public string Value { get; set; } = string.Empty;
 
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>The warnings about the images' alt text; the host checks the text (debounced, as its preview).</summary>
+    [Parameter] public ImageAltReport ImageAlt { get; set; } = ImageAltReport.None;
 
     /// <summary>Raised with the image the user picked; the host uploads it and inserts the markdown.</summary>
     [Parameter] public EventCallback<IBrowserFile> OnInsertImageRequested { get; set; }
@@ -85,7 +90,26 @@
         FormattableString.Invariant($"Content must be {PostContent.MaxLength:N0} characters or fewer.");
 
     /// <summary>Inserts text at the caret and keeps the bound value in step with the textarea.</summary>
-    public async Task InsertAtCursorAsync(string text)
+    public Task InsertAtCursorAsync(string text) => InsertAsync(text, null);
+
+    /// <summary>Inserts an image's Markdown at the caret and selects its alt placeholder (see editor.js for the focus rule).</summary>
+    public Task InsertImageAsync(ImageInsertion image, bool fromUpload) =>
+        InsertAsync(image.Markdown, new ImageSelection(image.SelectionStart, image.SelectionLength, fromUpload));
+
+    /// <summary>Gives the textarea the focus; its caret and selection stay as they are.</summary>
+    public async Task FocusAsync()
+    {
+        try
+        {
+            await _textarea.FocusAsync(preventScroll: true);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone: there is nothing left to focus.
+        }
+    }
+
+    private async Task InsertAsync(string text, ImageSelection? image)
     {
         // The textarea DOM owns the caret, so the splice happens in JS; the helper returns the
         // textarea's new value. Without script (and under loose JS interop in tests) fall back to
@@ -93,7 +117,7 @@
         string? value;
         try
         {
-            value = await JS.InvokeAsync<string?>("blogEditor.insertAtCursor", _textarea, text);
+            value = await JS.InvokeAsync<string?>("blogEditor.insertAtCursor", _textarea, text, image);
         }
         catch (JSDisconnectedException)
         {
