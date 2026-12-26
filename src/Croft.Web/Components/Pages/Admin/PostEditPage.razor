@@ -724,9 +724,9 @@
 
     private async Task InsertFromLibraryAsync()
     {
-        // WORKAROUND(W-108, MudBlazor): a dialog's focus trap gives the focus back, at teardown (after our insert), to whatever had it when the dialog opened
+        // WORKAROUND(W-110, MudBlazor): a dialog's focus trap gives the focus back, at teardown (after our insert), to whatever had it when the dialog opened
         await _form.FocusMarkdownAsync();
-        // END WORKAROUND(W-108)
+        // END WORKAROUND(W-110)
         if (await PickMediaAsync() is { } asset)
         {
             await _form.InsertImageAsync(ImageAltText.Insertion(asset.Url, asset.AltText), fromUpload: false);

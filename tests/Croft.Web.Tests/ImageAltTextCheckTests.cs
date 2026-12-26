@@ -67,6 +67,8 @@ public class ImageAltTextCheckTests
     [InlineData("intro\n\n- [ ] ![a.png](/a)", 3)]
     [InlineData("*[HTML]: Hyper Text\n\nHTML ![a.png](/a)", 3)]
     [InlineData("intro\n\n\t\n- item\n\n\t![a.png](/a)", 6)]
+    [InlineData("one\rtwo\r![a.png](/a)", 3)]
+    [InlineData("one\r\ntwo\rthree\n![a.png](/a)", 4)]
     public void AnImageIsFoundWhereverItIs_OnItsOwnLine(string markdown, int line) =>
         Line(ImageAltText.Check(markdown).NeedsDescription).Should().Be($"1 image needs a description (line {line}).");
 
@@ -95,6 +97,17 @@ public class ImageAltTextCheckTests
         markdown.Length.Should().BeGreaterThan(200_000);
         Line(ImageAltText.Check(markdown).NeedsDescription).Should().Be("1 image needs a description (line 12501).");
     }
+
+    // Markdig refuses input nested beyond its depth limit with an ArgumentException; the check runs during render,
+    // where that would end the circuit. The first shape throws in the parse, the second only when the alt text is rendered.
+    [Fact]
+    public void TooDeeplyNestedBlocks_SayNothing_InsteadOfThrowing() =>
+        ImageAltText.Check(new string('>', 200) + " ![](/a)").Should().Be(ImageAltReport.None);
+
+    [Fact]
+    public void TooDeeplyNestedAltText_SaysNothing_InsteadOfThrowing() =>
+        ImageAltText.Check("![" + string.Concat(Enumerable.Repeat("*a **b ", 130)) + string.Concat(Enumerable.Repeat(" b** a*", 130)) + "](/a)")
+            .Should().Be(ImageAltReport.None);
 
     private static string Line(ImageAltWarning warning) => warning.Count + warning.Detail;
 }
