@@ -183,7 +183,8 @@ public partial class MediaService(BlogDbContext db, IFileStorage fileStorage, IL
         // The brief's one rule: every content write invalidates all four groups.
         await cacheNotifier.SaveAndNotifyAsync(db, CacheGroup.All, ct);
         await transaction.CommitAsync(CancellationToken.None);
-        await cacheNotifier.InvalidateLocalAsync(CacheGroup.All);
+        // The delete has happened: a cache that cannot be cleared must neither keep the files nor turn it into an error.
+        await cacheNotifier.TryInvalidateLocalAsync(CacheGroup.All, logger);
 
         foreach (var filePath in filePaths)
         {

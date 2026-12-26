@@ -577,7 +577,8 @@ public partial class PostService(BlogDbContext db, ISlugService slugService, IFi
         db.Posts.Remove(post);
         await cacheNotifier.SaveAndNotifyAsync(db, CacheGroups.PostVisibility, ct);
         await transaction.CommitAsync(CancellationToken.None);
-        await cacheNotifier.InvalidateLocalAsync(CacheGroups.PostVisibility);
+        // The delete has happened: a cache that cannot be cleared must neither keep the files nor turn it into an error.
+        await cacheNotifier.TryInvalidateLocalAsync(CacheGroups.PostVisibility, logger);
 
         foreach (var filePath in mediaFilePaths)
         {

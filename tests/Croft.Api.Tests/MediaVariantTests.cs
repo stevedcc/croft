@@ -588,6 +588,83 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
         (await world.AssetAsync(asset.Id)).Variants.Should().HaveCount(2);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACommitThatThrows_DeletesOnlyTheFilesThatNoRowReferences(bool applied)
+    {
+        var commit = new FailingCommit(applied);
+        await using var world = CreateWorld(
+            storage => storage.AfterSave = path => { commit.ArmAfterVariant(path); return Task.CompletedTask; },
+            transactions: commit);
+        using var photo = VariantImages.Photo(700, 200);
+        var id = await world.SeedAsync(VariantImages.Png(photo), ".png");
+
+        await world.ProcessAsync();
+
+        commit.Thrown.Should().BeTrue("the save's commit is the one that fails");
+        var asset = await world.AssetAsync(id);
+        asset.Variants.Should().HaveCount(applied ? 2 : 0);
+        world.VariantFiles().Should().HaveCount(applied ? 2 : 0, "a row never points at a deleted file, and a file without a row goes");
+        if (applied)
+        {
+            var response = await world.Factory.CreateClient().AsAnonymous().GetAsync($"/api/media/{id}/640.webp");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
+    public async Task ACommitThatThrows_WhenTheRowsCannotBeReadEither_KeepsTheFiles()
+    {
+        var commit = new FailingCommit(applied: false);
+        var reads = new FailingVariantReads(() => commit.Thrown);
+        await using var world = CreateWorld(
+            storage => storage.AfterSave = path => { commit.ArmAfterVariant(path); return Task.CompletedTask; },
+            interceptor: reads, transactions: commit);
+        using var photo = VariantImages.Photo(700, 200);
+        await world.SeedAsync(VariantImages.Png(photo), ".png");
+
+        await world.ProcessAsync();
+
+        reads.Thrown.Should().BeTrue("the rows are looked for once the commit has failed");
+        world.VariantFiles().Should().HaveCount(2, "an orphan is harmless, a row without its file is not");
+    }
+
+    [Fact]
+    public async Task AFailingInvalidationAfterTheSave_KeepsTheVariants()
+    {
+        await using var world = CreateWorld();
+        using var photo = VariantImages.Photo(700, 200);
+        var id = await world.SeedAsync(VariantImages.Png(photo), ".png");
+        world.Faults.FailInvalidation = true;
+
+        await world.ProcessAsync();
+
+        (await world.AssetAsync(id)).Variants.Should().HaveCount(2);
+        world.VariantFiles().Should().HaveCount(2);
+        var response = await world.Factory.CreateClient().AsAnonymous().GetAsync($"/api/media/{id}/640.webp");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailingInvalidationAfterADelete_StillDeletesTheFiles_AndAnswersNoContent(bool deletePost)
+    {
+        await using var world = CreateWorld();
+        var admin = world.Factory.CreateClient().WithRole("Admin");
+        var post = await CreatePostAsync(admin, "Deleted while the cache fails");
+        using var photo = VariantImages.Photo(700, 200);
+        var asset = await UploadAsync(admin, VariantImages.Png(photo), post.Id);
+        await world.ProcessAsync();
+        world.Faults.FailInvalidation = true;
+
+        var delete = await admin.DeleteAsync(deletePost ? $"/api/posts/{post.Id}" : $"/api/media/{asset.Id}");
+
+        delete.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        world.Files().Should().BeEmpty();
+    }
+
     private string NewStorageFolder()
     {
         var folder = Path.Combine(Path.GetTempPath(), $"blog-tests-{Guid.NewGuid():N}");
@@ -598,13 +675,15 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
 
     private World CreateWorld(
         Action<HookedStorage>? hooks = null, string? folder = null, bool runService = false,
-        Dictionary<string, string?>? settings = null, DbCommandInterceptor? interceptor = null)
+        Dictionary<string, string?>? settings = null, DbCommandInterceptor? interceptor = null,
+        DbTransactionInterceptor? transactions = null)
     {
         folder ??= NewStorageFolder();
         var storage = new HookedStorage(new LocalFileStorage(folder));
         hooks?.Invoke(storage);
         var time = new FakeTimerTimeProvider(Now);
         var saved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var faults = new NotifierFaults();
         var factory = new BlogApiFactory(_database.ConnectionString, folder, settings,
             services =>
             {
@@ -617,10 +696,12 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
                 services.AddSingleton<IFileStorage>(storage);
                 services.RemoveAll<ICacheNotifier>();
                 services.AddSingleton<CacheNotifier>();
-                services.AddSingleton<ICacheNotifier>(sp => new SignallingNotifier(sp.GetRequiredService<CacheNotifier>(), saved));
+                services.AddSingleton<ICacheNotifier>(sp => new SignallingNotifier(sp.GetRequiredService<CacheNotifier>(), saved, faults));
+                if (transactions is not null)
+                    services.ConfigureDbContext<BlogDbContext>(options => options.AddInterceptors(transactions));
             },
             interceptor);
-        return new World(factory, _database, folder, time, saved.Task);
+        return new World(factory, _database, folder, time, saved.Task, faults);
     }
 
     private static async Task<PostDto> CreatePostAsync(HttpClient admin, string title)
@@ -646,8 +727,9 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
         return (await response.Content.ReadFromJsonAsync<MediaAssetDto>())!;
     }
 
-    private sealed class World(BlogApiFactory factory, ScratchDatabase database, string folder, FakeTimerTimeProvider time, Task saved) : IAsyncDisposable
+    private sealed class World(BlogApiFactory factory, ScratchDatabase database, string folder, FakeTimerTimeProvider time, Task saved, NotifierFaults faults) : IAsyncDisposable
     {
+        public NotifierFaults Faults => faults;
         public BlogApiFactory Factory => factory;
         public FakeTimerTimeProvider Time => time;
 
@@ -726,7 +808,7 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
         public void Delete(string relativePath) => inner.Delete(relativePath);
     }
 
-    private sealed class SignallingNotifier(ICacheNotifier inner, TaskCompletionSource saved) : ICacheNotifier
+    private sealed class SignallingNotifier(ICacheNotifier inner, TaskCompletionSource saved, NotifierFaults faults) : ICacheNotifier
     {
         public Task SaveAndNotifyAsync(BlogDbContext db, CacheGroup changed, CancellationToken ct = default) => inner.SaveAndNotifyAsync(db, changed, ct);
 
@@ -734,8 +816,67 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
 
         public async Task InvalidateLocalAsync(CacheGroup changed)
         {
+            if (faults.FailInvalidation)
+                throw new InvalidOperationException("simulated invalidation failure");
+
             await inner.InvalidateLocalAsync(changed);
             saved.TrySetResult();
+        }
+    }
+
+    private sealed class NotifierFaults
+    {
+        public bool FailInvalidation { get; set; }
+    }
+
+    /// <summary>Fails the first commit after a variant file was written, either before it reaches the database or after.</summary>
+    private sealed class FailingCommit(bool applied) : DbTransactionInterceptor
+    {
+        private volatile bool _armed;
+
+        public bool Thrown { get; private set; }
+
+        public void ArmAfterVariant(string path) => _armed |= path.StartsWith("variants/", StringComparison.Ordinal);
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (!applied)
+                ThrowIfArmed();
+            return ValueTask.FromResult(result);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (applied)
+                ThrowIfArmed();
+            return Task.CompletedTask;
+        }
+
+        private void ThrowIfArmed()
+        {
+            if (!_armed || Thrown)
+                return;
+
+            Thrown = true;
+            throw new IOException("simulated commit failure");
+        }
+    }
+
+    /// <summary>Fails every read of the variant rows once <paramref name="broken"/> says so.</summary>
+    private sealed class FailingVariantReads(Func<bool> broken) : DbCommandInterceptor
+    {
+        public bool Thrown { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!broken() || !command.CommandText.Contains("\"MediaVariants\"", StringComparison.Ordinal))
+                return ValueTask.FromResult(result);
+
+            Thrown = true;
+            throw new IOException("simulated read failure");
         }
     }
 

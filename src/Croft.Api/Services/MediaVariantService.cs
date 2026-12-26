@@ -132,6 +132,7 @@ public sealed partial class MediaVariantService(
         using var data = SKData.CreateCopy(bytes);
         var header = await OnDedicatedThreadAsync(() => ImageVariants.ReadHeader(data));
 
+        // The files that nothing refers to unless the save says so.
         List<Variant> written = [];
         var saved = false;
         try
@@ -178,8 +179,12 @@ public sealed partial class MediaVariantService(
     private static Task<T> OnDedicatedThreadAsync<T>(Func<T> work) =>
         Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    /// <summary>Records the outcome; false when there is nothing to record it on (deleted, or another instance finished it).</summary>
-    private async Task<bool> SaveAsync(Guid id, ImageHeader? header, IReadOnlyList<Variant> variants, CancellationToken ct)
+    /// <summary>
+    /// Records the outcome; false when there is nothing to record it on (deleted, or another instance finished it). The save
+    /// is done once the commit returns. When the commit throws it may still have been applied, so
+    /// <paramref name="variants"/> is cut down to the files that are safe to delete.
+    /// </summary>
+    private async Task<bool> SaveAsync(Guid id, ImageHeader? header, List<Variant> variants, CancellationToken ct)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
@@ -197,9 +202,42 @@ public sealed partial class MediaVariantService(
 
         // The sizes travel inside post DTOs, so every cached read is stale now.
         await cacheNotifier.SaveAndNotifyAsync(db, CacheGroup.All, ct);
-        await transaction.CommitAsync(CancellationToken.None);
-        await cacheNotifier.InvalidateLocalAsync(CacheGroup.All);
+        try
+        {
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+        catch
+        {
+            await KeepReferencedFilesAsync(id, variants);
+            throw;
+        }
+
+        await cacheNotifier.TryInvalidateLocalAsync(CacheGroup.All, logger);
         return true;
+    }
+
+    /// <summary>
+    /// Takes the files that a row refers to out of <paramref name="variants"/>, looking on the primary with a fresh context.
+    /// All of them when the rows cannot be read: an orphaned file is harmless, a row without its file is not.
+    /// </summary>
+    private async Task KeepReferencedFilesAsync(Guid id, List<Variant> variants)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+            // Not the tick's token: a shutdown may be what broke the commit.
+            var referenced = await db.MediaVariants.AsNoTracking()
+                .Where(v => v.MediaAssetId == id)
+                .Select(v => v.FilePath)
+                .ToListAsync(CancellationToken.None);
+            variants.RemoveAll(v => referenced.Contains(v.FilePath));
+        }
+        catch (Exception ex)
+        {
+            LogKeptVariantFiles(logger, ex, id);
+            variants.Clear();
+        }
     }
 
     private void DeleteFiles(Guid id, IEnumerable<Variant> variants)
@@ -216,6 +254,9 @@ public sealed partial class MediaVariantService(
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The variant files of media asset {AssetId} are kept: its rows could not be read after a failed commit.")]
+    private static partial void LogKeptVariantFiles(ILogger logger, Exception exception, Guid assetId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The media variant service failed.")]
     private static partial void LogTickFailed(ILogger logger, Exception exception);
