@@ -468,6 +468,9 @@ original. The API makes them one image at a time per pod: under a 512 MiB limit 
 A crash between writing the copies and saving them can leave unreferenced files under `variants/`
 on the media volume. **On the first rollout of a release with these copies, roll the API before the
 Web app**: an old API pod answers 404 for a copy, and the browser does not fall back to the original.
+A delete through a pod of the older release leaves the copies' files behind, and during the first
+backfill the page cache is cleared after every processed image: expect slower first reads until it
+is done.
 
 A page that was changed behind the Web app's back (a direct API write, a database edit) shows after
 `Duration` (the feed and the sitemap after `FeedDuration`). The E2E suite does exactly that, so

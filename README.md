@@ -592,7 +592,9 @@ files get none, and no copy over 8 million pixels is made. They are not part of 
 a restored site makes them again. A pod killed between writing the files and saving them can leave
 files under `variants/` that nothing refers to. During the first rollout of a release that has
 them, an API pod of the older release answers 404 for a copy, which the browser does not replace
-with the original: roll the API before the Web app.
+with the original: roll the API before the Web app. A delete handled by a pod of the older release
+leaves the copies' files behind, and while the first backfill runs the page cache is cleared after
+every processed image, so expect slower first reads until it is done.
 
 **An OIDC provider** for sign-in (Authentik is one example). Register a confidential client and
 give it the three URIs the app uses:
