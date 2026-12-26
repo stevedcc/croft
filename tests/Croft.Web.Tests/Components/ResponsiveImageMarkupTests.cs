@@ -149,6 +149,16 @@ public class ResponsiveImageMarkupTests : BlogBunitContext
         images[2].GetAttribute("width").Should().Be("200");
     }
 
+    [Fact]
+    public void WithoutABanner_AFirstOwnImageOfUnknownSize_StaysEager_AndTheNextKnownOneIsLazy()
+    {
+        var html = Render($"![new](/api/media/{Guid.NewGuid()})\n\n![a]({ChartUrl})", hasBanner: false,
+            new PostImageDto(Chart, new ImageSizesDto(1000, 500, [320])));
+
+        var images = html.QuerySelectorAll("img");
+        images.Select(i => i.GetAttribute("loading")).Should().Equal(null, "lazy");
+    }
+
     [Theory]
     [InlineData("https://example.com/api/media/22222222-2222-2222-2222-222222222222")]
     [InlineData("/api/media/22222222-2222-2222-2222-222222222222?x=1")]
