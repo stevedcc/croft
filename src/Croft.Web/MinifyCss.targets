@@ -16,8 +16,12 @@
          ResolveBundledCssAssets builds the asset from are pointed at the minified copy.
        Source files are never written. Third-party stylesheets are not touched. Debug and
        design-time builds skip the step; -p:CroftMinifyCss=false turns it off.
-       These are the SDK's private names: if an upgrade renames them the step silently does
-       nothing, and PublishedCssTests and the Web image's container test fail. -->
+       Those two target names and two property names are the SDK's private ones. If an upgrade
+       renames them the step is not called, so _CroftCheckStylesheetsAreMinified, which hangs off
+       the public Build and Publish targets, fails the build.
+
+       The binary is run only if its SHA-256 is the one pinned below: the image's publish restores
+       without locked mode, so the lock file does not protect it there. -->
   <PropertyGroup>
     <CroftMinifyCss Condition="'$(CroftMinifyCss)' == '' and '$(Configuration)' == 'Release'">true</CroftMinifyCss>
     <CroftMinifyCss Condition="'$(DesignTimeBuild)' == 'true'">false</CroftMinifyCss>
@@ -27,10 +31,25 @@
        for the runtime the app is published for. -->
   <PropertyGroup>
     <_CroftEsbuildArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_CroftEsbuildArch>
-    <_CroftEsbuild Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(PkgESBuild_MSBuild)/tools/linux-$(_CroftEsbuildArch)/esbuild</_CroftEsbuild>
-    <_CroftEsbuild Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(PkgESBuild_MSBuild)/tools/osx-$(_CroftEsbuildArch)/esbuild</_CroftEsbuild>
-    <_CroftEsbuild Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(PkgESBuild_MSBuild)/tools/win-$(_CroftEsbuildArch)/esbuild.exe</_CroftEsbuild>
+    <_CroftEsbuildPlatform Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux-$(_CroftEsbuildArch)</_CroftEsbuildPlatform>
+    <_CroftEsbuildPlatform Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx-$(_CroftEsbuildArch)</_CroftEsbuildPlatform>
+    <_CroftEsbuildPlatform Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-$(_CroftEsbuildArch)</_CroftEsbuildPlatform>
+    <_CroftEsbuildName>esbuild</_CroftEsbuildName>
+    <_CroftEsbuildName Condition="$([MSBuild]::IsOSPlatform('Windows'))">esbuild.exe</_CroftEsbuildName>
+    <_CroftEsbuild>$(PkgESBuild_MSBuild)/tools/$(_CroftEsbuildPlatform)/$(_CroftEsbuildName)</_CroftEsbuild>
   </PropertyGroup>
+
+  <!-- SHA-256 of each binary of ESBuild.MSBuild 0.28.1, each equal to the one in npm's
+       @esbuild/<platform> 0.28.1 (npm calls osx "darwin" and win "win32"). On a version bump,
+       compare the new binaries with npm's and replace these (docs/workarounds.md W-108). -->
+  <ItemGroup>
+    <_CroftEsbuildPin Include="linux-x64" Sha256="0c6588b092a2c291a72bab90659f3c9e0e25e0fe59c9ac12b4dae4d945e5548c" />
+    <_CroftEsbuildPin Include="linux-arm64" Sha256="51e829ba36f36be6d9aea6e329ddc4f9350302339b16aaca96a3cb97f64a8ebb" />
+    <_CroftEsbuildPin Include="osx-x64" Sha256="dd53ccf32f9b5b3ab30d41388ef1fc8f81c44ca57ee7a32a7364a1753308d009" />
+    <_CroftEsbuildPin Include="osx-arm64" Sha256="e2dc9a52440a2a34f09434a2f4843cb1e30f84e40dcf238976ec61ef8cd7f36a" />
+    <_CroftEsbuildPin Include="win-x64" Sha256="ec02ee9b14ab332416fedd10614dfb80eed5304d94f67745067c011934a8c3c3" />
+    <_CroftEsbuildPin Include="win-arm64" Sha256="bfb8798ab678f1ce4a723739f4a3eabab3244d7a04eeb12be2eb9f58095c13ef" />
+  </ItemGroup>
 
   <Target Name="_CroftMinCssPaths">
     <PropertyGroup>
@@ -43,15 +62,39 @@
     <_CroftEsbuildOptions>--minify-whitespace --charset=utf8 --log-level=warning --color=false</_CroftEsbuildOptions>
   </PropertyGroup>
 
+  <!-- Runs before either minification, up to date or not. It also writes a stamp naming the binary,
+       only when that changes: a new version's file is older than the outputs (NuGet keeps the
+       archive's time stamps), so the binary alone among the Inputs would not minify again. -->
+  <Target Name="_CroftVerifyEsbuild" DependsOnTargets="_CroftMinCssPaths">
+    <ItemGroup>
+      <_CroftEsbuildExpected Include="@(_CroftEsbuildPin)" Condition="'%(Identity)' == '$(_CroftEsbuildPlatform)'" />
+    </ItemGroup>
+    <Error Condition="'@(_CroftEsbuildExpected)' == ''"
+           Text="CSS minification: no SHA-256 is pinned for esbuild on '$(_CroftEsbuildPlatform)' (MinifyCss.targets, W-108)." />
+    <Error Condition="!Exists('$(_CroftEsbuild)')"
+           Text="CSS minification: there is no esbuild binary at '$(_CroftEsbuild)' (MinifyCss.targets, W-108)." />
+    <GetFileHash Files="$(_CroftEsbuild)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_CroftEsbuildHash" />
+    </GetFileHash>
+    <Error Condition="'$(_CroftEsbuildHash)' != '%(_CroftEsbuildExpected.Sha256)'"
+           Text="CSS minification: '$(_CroftEsbuild)' does not match the pinned SHA-256 for $(_CroftEsbuildPlatform) and was not run (found $(_CroftEsbuildHash), pinned %(_CroftEsbuildExpected.Sha256); MinifyCss.targets, W-108)." />
+    <MakeDir Directories="$(_CroftMinCssDir)" />
+    <WriteLinesToFile File="$(_CroftMinCssDir)esbuild.stamp" Lines="$(_CroftEsbuild);$(_CroftEsbuildHash)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_CroftMinCssDir)esbuild.stamp" />
+    </ItemGroup>
+  </Target>
+
   <!-- esbuild exits 0 for most malformed CSS and only warns, so anything it prints fails the
        build. It writes to a temporary name first: a rejected stylesheet leaves no output that a
        later build would take as up to date. -->
   <Target Name="_CroftMinifyAppCss"
           Condition="'$(CroftMinifyCss)' == 'true'"
-          DependsOnTargets="_CroftMinCssPaths"
-          Inputs="$(MSBuildProjectDirectory)/wwwroot/app.css;$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
+          DependsOnTargets="_CroftMinCssPaths;_CroftVerifyEsbuild"
+          Inputs="$(MSBuildProjectDirectory)/wwwroot/app.css;$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath);$(_CroftEsbuild);$(_CroftMinCssDir)esbuild.stamp"
           Outputs="$(_CroftMinCssDir)wwwroot/app.css">
     <MakeDir Directories="$(_CroftMinCssDir)wwwroot" />
+    <Delete Files="$(_CroftMinCssDir)wwwroot/app.css.tmp" />
     <Exec Command="&quot;$(_CroftEsbuild)&quot; &quot;$(MSBuildProjectDirectory)/wwwroot/app.css&quot; $(_CroftEsbuildOptions) &quot;--outfile=$(_CroftMinCssDir)wwwroot/app.css.tmp&quot;"
           ConsoleToMSBuild="true"
           IgnoreExitCode="true"
@@ -81,10 +124,11 @@
 
   <Target Name="_CroftMinifyScopedCssBundle"
           Condition="'$(CroftMinifyCss)' == 'true' and Exists('$(_ScopedCssOutputPath)')"
-          DependsOnTargets="_CroftMinCssPaths;BundleScopedCssFiles"
-          Inputs="$(_ScopedCssOutputPath);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
+          DependsOnTargets="_CroftMinCssPaths;_CroftVerifyEsbuild;BundleScopedCssFiles"
+          Inputs="$(_ScopedCssOutputPath);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath);$(_CroftEsbuild);$(_CroftMinCssDir)esbuild.stamp"
           Outputs="$(_CroftMinCssDir)bundle/$(PackageId).styles.css">
     <MakeDir Directories="$(_CroftMinCssDir)bundle" />
+    <Delete Files="$(_CroftMinCssDir)bundle/$(PackageId).styles.css.tmp" />
     <Exec Command="&quot;$(_CroftEsbuild)&quot; &quot;$(_ScopedCssOutputPath)&quot; $(_CroftEsbuildOptions) &quot;--outfile=$(_CroftMinCssDir)bundle/$(PackageId).styles.css.tmp&quot;"
           ConsoleToMSBuild="true"
           IgnoreExitCode="true"
@@ -109,6 +153,32 @@
     <ItemGroup>
       <FileWrites Include="$(_ScopedCssOutputPath)" />
     </ItemGroup>
+  </Target>
+
+  <!-- The step's own check, off the public targets and the documented StaticWebAsset items, none of
+       the names the step hooks: each of the two assets must be the copy under mincss/. A plain
+       publish runs it after Build; a publish that does not build runs it after Publish.
+       The relative path is matched with its fingerprint token removed (app#[.{fingerprint}]?.css). -->
+  <Target Name="_CroftCheckStylesheetsAreMinified"
+          Condition="'$(CroftMinifyCss)' == 'true'"
+          DependsOnTargets="_CroftMinCssPaths"
+          AfterTargets="Build;Publish">
+    <ItemGroup>
+      <_CroftCssAsset Include="@(StaticWebAsset)">
+        <CroftPath>$([System.Text.RegularExpressions.Regex]::Replace('%(RelativePath)', '#\[[^\]]*\][?!]?', ''))</CroftPath>
+        <CroftFile>$([System.IO.Path]::GetFullPath('%(Identity)'))</CroftFile>
+      </_CroftCssAsset>
+      <_CroftAppCssAsset Include="@(_CroftCssAsset)" Condition="'%(_CroftCssAsset.CroftPath)' == 'app.css'" />
+      <_CroftBundleAsset Include="@(_CroftCssAsset)" Condition="'%(_CroftCssAsset.CroftPath)' == '$(PackageId).styles.css'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_CroftAppCssFile>@(_CroftAppCssAsset->'%(CroftFile)')</_CroftAppCssFile>
+      <_CroftBundleFile>@(_CroftBundleAsset->'%(CroftFile)')</_CroftBundleFile>
+    </PropertyGroup>
+    <Error Condition="'$(_CroftAppCssFile)' != '$(_CroftMinCssDir)wwwroot/app.css'"
+           Text="W-108: the static web asset for app.css is not the minified copy (expected $(_CroftMinCssDir)wwwroot/app.css, found '$(_CroftAppCssFile)'). The .NET SDK may have renamed what MinifyCss.targets hooks into; see docs/workarounds.md." />
+    <Error Condition="'$(_CroftBundleFile)' != '$(_CroftMinCssDir)bundle/$(PackageId).styles.css'"
+           Text="W-108: the static web asset for $(PackageId).styles.css is not the minified copy (expected $(_CroftMinCssDir)bundle/$(PackageId).styles.css, found '$(_CroftBundleFile)'). The .NET SDK may have renamed what MinifyCss.targets hooks into; see docs/workarounds.md." />
   </Target>
 
 </Project>
