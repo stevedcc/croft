@@ -56,6 +56,15 @@
       platformAutomerge: true,
     },
     {
+      description: 'ESBuild.MSBuild carries a native binary the build runs, pinned by SHA-256 in src/Croft.Web/MinifyCss.targets (W-108): no PR until ticked, never automerged, on its own (after the catch-all rule above, so it wins)',
+      matchDatasources: ['nuget'],
+      matchPackageNames: ['ESBuild.MSBuild'],
+      groupName: 'esbuild (CSS minifier binary)',
+      groupSlug: 'esbuild',
+      automerge: false,
+      dependencyDashboardApproval: true,
+    },
+    {
       description: 'global.json SDK (datasource dotnet-version; there is no dotnet-version manager, so the old matchManagers rule matched nothing): a new feature band (11.0.200 is a semver "patch" and would otherwise automerge through the rule above) or .NET 12 is a decision, shown on the Dependency Dashboard',
       matchDatasources: ['dotnet-version'],
       automerge: false,

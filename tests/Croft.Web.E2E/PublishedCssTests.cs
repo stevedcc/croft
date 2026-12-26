@@ -162,10 +162,7 @@ public class PublishedCssTests : StaticReadingTest
         }
 
         var before = outputs.Select(File.GetLastWriteTimeUtc).ToArray();
-        var minified = Directory.GetFiles(Path.Combine(copy.Tree, "src", "Croft.Web", "obj", "Release"), "*.css", SearchOption.AllDirectories)
-            .Where(path => path.Contains($"{Path.DirectorySeparatorChar}mincss{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .ToArray();
-        Assert.That(minified, Has.Length.EqualTo(2), "the step wrote one file per stylesheet");
+        var minified = MinifiedFiles(copy);
         var minifiedBefore = minified.Select(File.GetLastWriteTimeUtc).ToArray();
 
         await PublishIntoAsync(copy);
@@ -194,6 +191,93 @@ public class PublishedCssTests : StaticReadingTest
 
         Assert.That(exitCode, Is.Not.Zero, $"the publish must fail:\n{log}");
         Assert.That(log, Does.Contain("CSS minification failed"), log);
+    }
+
+    [TestCase("BeforeTargets=\"ResolveProjectStaticWebAssets\"", "app.css")]
+    [TestCase("BeforeTargets=\"ResolveBundledCssAssets\"", "Croft.Web.styles.css")]
+    public async Task AHookTheSdkNoLongerCalls_FailsTheBuildAndThePublish(string hook, string stylesheet)
+    {
+        var copy = CopyTree($"renamed-{stylesheet}");
+        await EditTargetsAsync(copy, targets =>
+        {
+            Assert.That(targets, Does.Contain(hook), "the premise: the targets file hangs the step off this name");
+            return targets.Replace(hook, "BeforeTargets=\"CroftATargetTheSdkRenamed\"", StringComparison.Ordinal);
+        });
+
+        // A plain publish, then a build followed by a publish that does not build again.
+        string[][] commands =
+        [
+            ["publish", "-o", copy.Output],
+            ["build"],
+            ["publish", "--no-build", "-o", copy.Output],
+        ];
+        foreach (var command in commands)
+        {
+            var (exitCode, log) = await RunDotnetAsync(copy, command);
+
+            Assert.That(exitCode, Is.Not.Zero, $"dotnet {string.Join(' ', command)} must fail:\n{log}");
+            Assert.That(log, Does.Contain($"W-108: the static web asset for {stylesheet} is not the minified copy"), log);
+        }
+    }
+
+    [Test]
+    public async Task ABuildFollowedByAPublishThatDoesNotBuild_CarriesTheMinifiedStylesheets()
+    {
+        var on = await PublishedWithTheStepAsync();
+        var copy = CopyTree("no-build");
+
+        foreach (var command in (string[][])[["build"], ["publish", "--no-build", "-o", copy.Output]])
+        {
+            var (exitCode, log) = await RunDotnetAsync(copy, command);
+            Assert.That(exitCode, Is.Zero, log);
+        }
+
+        foreach (var name in Stylesheets)
+        {
+            Assert.That(await File.ReadAllBytesAsync(copy.Published(name)), Is.EqualTo(await File.ReadAllBytesAsync(on.Published(name))), name);
+        }
+    }
+
+    [Test]
+    public async Task ABinaryThatIsNotThePinnedOne_FailsTheBuild()
+    {
+        var copy = CopyTree("wrong-hash");
+        var pins = 0;
+        await EditTargetsAsync(copy, targets => Regex.Replace(targets, "Sha256=\"[0-9a-f]{64}\"", _ =>
+        {
+            pins++;
+            return $"Sha256=\"{new string('0', 64)}\"";
+        }));
+
+        var (exitCode, log) = await RunPublishAsync(copy);
+
+        Assert.That(exitCode, Is.Not.Zero, $"the publish must fail:\n{log}");
+        Assert.That(log, Does.Contain("does not match the pinned SHA-256"), log);
+        Assert.That(pins, Is.EqualTo(6), "one pin for each platform the targets file selects");
+    }
+
+    [Test]
+    public async Task AnotherBinaryInAWarmTree_MinifiesAgain_HoweverOldItsFileIs()
+    {
+        var copy = await PublishCopyAsync("another-binary");
+        var minified = MinifiedFiles(copy);
+        var before = minified.Select(File.GetLastWriteTimeUtc).ToArray();
+
+        // The same bytes under another name, keeping the package's old time stamp: what a version
+        // bump looks like to an incremental build, whose new binary is older than the outputs.
+        var (exitCode, binary) = await RunDotnetAsync(copy, ["msbuild", "src/Croft.Web/Croft.Web.csproj", "-getProperty:_CroftEsbuild"], project: false);
+        Assert.That(exitCode, Is.Zero, binary);
+        var other = Path.Combine(copy.Tree, "another-esbuild");
+        File.Copy(binary.Trim(), other);
+        File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(binary.Trim()));
+
+        await PublishIntoAsync(copy, $"-p:_CroftEsbuild={other}");
+
+        var after = minified.Select(File.GetLastWriteTimeUtc).ToArray();
+        for (var i = 0; i < minified.Length; i++)
+        {
+            Assert.That(after[i], Is.GreaterThan(before[i]), $"{minified[i]} was minified again");
+        }
     }
 
     [Test]
@@ -304,7 +388,8 @@ public class PublishedCssTests : StaticReadingTest
             const lines = [];
             const walk = (rules, depth) => {
                 for (const rule of rules) {
-                    const prelude = rule.selectorText ?? rule.conditionText ?? rule.keyText ?? rule.name ?? rule.nameList?.join(',') ?? '';
+                    const prelude = (rule.containerName ? rule.containerName + ' | ' : '')
+                        + (rule.selectorText ?? rule.conditionText ?? rule.keyText ?? rule.name ?? rule.nameList?.join(',') ?? '');
                     const style = rule.style
                         ? Array.from(rule.style, property => property + ':' + rule.style.getPropertyValue(property).replace(/\s+/g, ' ').replace(/ ?, ?/g, ',').trim()
                             + (rule.style.getPropertyPriority(property) ? '!important' : '')).join(';')
@@ -359,7 +444,12 @@ public class PublishedCssTests : StaticReadingTest
         Assert.That(exitCode, Is.Zero, $"dotnet publish must succeed:\n{log}");
     }
 
-    private static async Task<(int ExitCode, string Log)> RunPublishAsync(Publication copy, params string[] properties)
+    private static Task<(int ExitCode, string Log)> RunPublishAsync(Publication copy, params string[] properties) =>
+        RunDotnetAsync(copy, ["publish", "-o", copy.Output, .. properties]);
+
+    /// <summary>A dotnet command in the copy, for the Web project in Release unless
+    /// <paramref name="project"/> is false (then the arguments are the whole command).</summary>
+    private static async Task<(int ExitCode, string Log)> RunDotnetAsync(Publication copy, string[] command, bool project = true)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -367,8 +457,10 @@ public class PublishedCssTests : StaticReadingTest
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var argument in (string[])["publish", "src/Croft.Web/Croft.Web.csproj", "-c", "Release", "-o", copy.Output,
-                     "--disable-build-servers", .. properties])
+        string[] arguments = project
+            ? [command[0], "src/Croft.Web/Croft.Web.csproj", "-c", "Release", "--disable-build-servers", "-m:2", .. command[1..]]
+            : [.. command, "-p:Configuration=Release"];
+        foreach (var argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
@@ -378,6 +470,22 @@ public class PublishedCssTests : StaticReadingTest
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
         return (process.ExitCode, await stdout + await stderr);
+    }
+
+    /// <summary>The two files the step wrote into the copy's obj/.</summary>
+    private static string[] MinifiedFiles(Publication copy)
+    {
+        var minified = Directory.GetFiles(Path.Combine(copy.Tree, "src", "Croft.Web", "obj", "Release"), "*.css", SearchOption.AllDirectories)
+            .Where(path => path.Contains($"{Path.DirectorySeparatorChar}mincss{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .ToArray();
+        Assert.That(minified, Has.Length.EqualTo(2), "the step wrote one file per stylesheet");
+        return minified;
+    }
+
+    private static async Task EditTargetsAsync(Publication copy, Func<string, string> edit)
+    {
+        var path = Path.Combine(copy.Tree, "src", "Croft.Web", "MinifyCss.targets");
+        await File.WriteAllTextAsync(path, edit(await File.ReadAllTextAsync(path)));
     }
 
     /// <summary>What the Web Dockerfile copies, without any build output.</summary>
