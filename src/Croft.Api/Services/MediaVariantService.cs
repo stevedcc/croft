@@ -32,6 +32,9 @@ public sealed partial class MediaVariantService(
 
     private const int MaxAttempts = 3;
 
+    /// <summary>The longest wait for an interrupted save to end; only the test of running out of it sets it.</summary>
+    internal TimeSpan LookTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -190,27 +193,31 @@ public sealed partial class MediaVariantService(
     /// </summary>
     private async Task<bool> SaveAsync(Guid id, ImageHeader? header, List<Variant> variants, CancellationToken ct)
     {
-        await using var scope = scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-
-        // Locked, like the delete paths lock it: either the delete sees the variants or this finds no asset.
-        var assets = await db.MediaAssets.FromSql($"""SELECT * FROM "MediaAssets" WHERE "Id" = {id} FOR UPDATE""").ToListAsync(ct);
-        if (assets is not [{ VariantsProcessedAt: null } asset])
-            return false;
-
-        asset.Width = header?.Width;
-        asset.Height = header?.Height;
-        asset.VariantsProcessedAt = time.GetUtcNow().UtcDateTime;
-        db.MediaVariants.AddRange(variants.Select(v => new MediaVariant { MediaAssetId = id, Width = v.Width, Height = v.Height, FilePath = v.FilePath }));
-
-        // The sizes travel inside post DTOs, so every cached read is stale now.
-        await cacheNotifier.SaveAndNotifyAsync(db, CacheGroup.All, ct);
+        var committing = false;
         try
         {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            // Locked, like the delete paths lock it: either the delete sees the variants or this finds no asset.
+            var assets = await db.MediaAssets.FromSql($"""SELECT * FROM "MediaAssets" WHERE "Id" = {id} FOR UPDATE""").ToListAsync(ct);
+            if (assets is not [{ VariantsProcessedAt: null } asset])
+                return false;
+
+            asset.Width = header?.Width;
+            asset.Height = header?.Height;
+            asset.VariantsProcessedAt = time.GetUtcNow().UtcDateTime;
+            db.MediaVariants.AddRange(variants.Select(v => new MediaVariant { MediaAssetId = id, Width = v.Width, Height = v.Height, FilePath = v.FilePath }));
+
+            // The sizes travel inside post DTOs, so every cached read is stale now.
+            await cacheNotifier.SaveAndNotifyAsync(db, CacheGroup.All, ct);
+            committing = true;
             await transaction.CommitAsync(CancellationToken.None);
         }
-        catch
+        // By here the transaction and its context are disposed, so the look does not wait for a lock of our own. A failure
+        // to dispose them arrives here too, instead of the commit's.
+        catch when (committing)
         {
             await KeepReferencedFilesAsync(id, variants);
             throw;
@@ -230,7 +237,12 @@ public sealed partial class MediaVariantService(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<BlogDbContext>();
-            // Not the tick's token: a shutdown may be what broke the commit.
+            db.Database.SetCommandTimeout(LookTimeout);
+            // Not the tick's token anywhere here: a shutdown may be what broke the commit.
+            await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None);
+            // The server may still be applying the save, which holds the row FOR UPDATE: this waits for it to commit or
+            // roll back. No row means the asset is gone, and its variant rows with it.
+            await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM "MediaAssets" WHERE "Id" = {id} FOR SHARE""", CancellationToken.None);
             var referenced = await db.MediaVariants.AsNoTracking()
                 .Where(v => v.MediaAssetId == id)
                 .Select(v => v.FilePath)

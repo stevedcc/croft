@@ -630,6 +630,98 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
         world.VariantFiles().Should().HaveCount(2, "an orphan is harmless, a row without its file is not");
     }
 
+    private enum Holder { CommitsTheRows, DeletesTheAsset, OutlivesTheLook }
+
+    [Theory]
+    [InlineData(nameof(Holder.CommitsTheRows), 2)]
+    [InlineData(nameof(Holder.DeletesTheAsset), 0)]
+    [InlineData(nameof(Holder.OutlivesTheLook), 2)]
+    public async Task ACommitThatThrows_IsLookedIntoOnlyOnceTheAssetRowIsFree(string outcome, int filesLeft)
+    {
+        // Stands for the save still being applied by the server: another connection takes the asset's row lock the moment
+        // the save gives it up, so the look for the rows comes while it is held.
+        var holderDoes = Enum.Parse<Holder>(outcome);
+        var id = Guid.Empty;
+        var written = new List<string>();
+        await using var holder = new NpgsqlConnection(_database.ConnectionString);
+        await holder.OpenAsync(TestContext.Current.CancellationToken);
+        NpgsqlTransaction? held = null;
+        Task? locking = null;
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commit = new FailingCommit(applied: false)
+        {
+            BeforeThrowing = async () =>
+            {
+                held = await holder.BeginTransactionAsync();
+                locking = ExecuteAsync(holder, $"SELECT 1 FROM \"MediaAssets\" WHERE \"Id\" = '{id}' FOR UPDATE");
+                await WaitForALockWaiterAsync(locking);
+                queued.SetResult();
+            },
+        };
+        await using var world = CreateWorld(
+            storage => storage.AfterSave = path =>
+            {
+                written.Add(path);
+                commit.ArmAfterVariant(path);
+                return Task.CompletedTask;
+            },
+            transactions: commit);
+        if (holderDoes == Holder.OutlivesTheLook)
+            world.Factory.Services.GetRequiredService<MediaVariantService>().LookTimeout = TimeSpan.FromSeconds(1);
+        using var photo = VariantImages.Photo(700, 200);
+        id = await world.SeedAsync(VariantImages.Png(photo), ".png");
+
+        var processing = world.ProcessAsync();
+        await queued.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await locking!.WaitAsync(TimeSpan.FromSeconds(30));
+        if (holderDoes == Holder.DeletesTheAsset)
+        {
+            await ExecuteAsync(holder, $"DELETE FROM \"MediaAssets\" WHERE \"Id\" = '{id}'");
+        }
+        else
+        {
+            var width = 320;
+            foreach (var path in written)
+            {
+                await ExecuteAsync(holder, $"INSERT INTO \"MediaVariants\" (\"MediaAssetId\", \"Width\", \"Height\", \"FilePath\") VALUES ('{id}', {width}, 1, '{path}')");
+                width *= 2;
+            }
+        }
+
+        if (holderDoes == Holder.OutlivesTheLook)
+        {
+            await processing.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        else
+        {
+            await WaitForALockWaiterAsync(processing);
+            world.VariantFiles().Should().HaveCount(2, "nothing is deleted while the interrupted save may still commit");
+        }
+
+        await held!.CommitAsync(TestContext.Current.CancellationToken);
+        await processing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        world.VariantFiles().Should().HaveCount(filesLeft);
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Returns once a backend of this test's database waits for a lock, or <paramref name="orUntil"/> is over.</summary>
+    private async Task WaitForALockWaiterAsync(Task orUntil)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync(deadline.Token);
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'", connection);
+        while (!orUntil.IsCompleted && (long)(await command.ExecuteScalarAsync(deadline.Token))! == 0)
+            deadline.Token.ThrowIfCancellationRequested();
+    }
+
     [Fact]
     public async Task AFailingInvalidationAfterTheSave_KeepsTheVariants()
     {
@@ -836,30 +928,34 @@ public class MediaVariantTests(PostgresDatabaseFixture fixture) : IClassFixture<
 
         public bool Thrown { get; private set; }
 
+        /// <summary>Runs while the save's transaction is still open, just before the failure.</summary>
+        public Func<Task>? BeforeThrowing { get; init; }
+
         public void ArmAfterVariant(string path) => _armed |= path.StartsWith("variants/", StringComparison.Ordinal);
 
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
             DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
             if (!applied)
-                ThrowIfArmed();
-            return ValueTask.FromResult(result);
+                await ThrowIfArmedAsync();
+            return result;
         }
 
-        public override Task TransactionCommittedAsync(
+        public override async Task TransactionCommittedAsync(
             DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
             if (applied)
-                ThrowIfArmed();
-            return Task.CompletedTask;
+                await ThrowIfArmedAsync();
         }
 
-        private void ThrowIfArmed()
+        private async Task ThrowIfArmedAsync()
         {
             if (!_armed || Thrown)
                 return;
 
             Thrown = true;
+            if (BeforeThrowing is not null)
+                await BeforeThrowing();
             throw new IOException("simulated commit failure");
         }
     }
