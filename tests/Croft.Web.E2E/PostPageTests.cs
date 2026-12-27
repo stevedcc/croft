@@ -160,19 +160,14 @@ public class PostPageTests : WebTest
     [Test]
     public async Task PostPage_RelatedLinkClick_ShowsNewPostAndCountsItsView()
     {
-        // Critical finding (fix round 1): Blazor reuses the page component when navigating
-        // post→post (Routes.razor has no @key), so the load must follow the route parameter —
-        // otherwise the related link updates the URL while the old post's content and TOC stay
-        // behind, and the view is counted for the old post.
+        // The related link must show the new post's content and TOC, and count the new post's view.
         await EnsureFixturesAsync();
         await Page.SetViewportSizeAsync(1440, 900);
         await Page.GotoAsync($"{BaseUrl}/post/{_mainSlug}");
         await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = MainTitle, Level = 1 }))
             .ToBeVisibleAsync();
 
-        // The scroll-spy's aria-current marker is only set from OnAfterRender — i.e. once the
-        // interactive circuit is attached and page components are being reused. Clicking before
-        // that would be a plain page load and would not exercise the component-reuse path.
+        // The scroll spy's aria-current marker says the page's scripts have started.
         await Expect(Page.Locator(".post-rail .toc__link[aria-current='true']")).ToHaveCountAsync(1);
 
         var relPostId = await PostIdBySlugAsync(_relOneSlug);

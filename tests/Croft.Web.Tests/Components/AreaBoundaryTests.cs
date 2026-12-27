@@ -18,7 +18,7 @@ namespace Croft.Web.Tests.Components;
 /// /editor allow inline style attributes, the public pages ban them — so every link that crosses
 /// between the two areas must load a fresh document (data-enhance-nav="false", which makes
 /// Blazor skip the link and lets the browser replace the document and its policy). Links that
-/// stay inside their area keep enhanced navigation and are marked with nothing.
+/// stay inside their area are marked with nothing.
 /// </summary>
 public class AreaBoundaryTests : BlogBunitContext
 {
@@ -60,8 +60,8 @@ public class AreaBoundaryTests : BlogBunitContext
                 $"the staff pages get a new document and their own policy when entered from the public area ({href})");
         }
 
-        StayEnhanced(cut.Find("a[href='/']"), "public links on a public page stay enhanced navigations");
-        StayEnhanced(cut.Find("a[href='/search']"), "public links on a public page stay enhanced navigations");
+        StayEnhanced(cut.Find("a[href='/']"), "public links on a public page carry no opt-out");
+        StayEnhanced(cut.Find("a[href='/search']"), "public links on a public page carry no opt-out");
     }
 
     [Fact]
@@ -122,10 +122,10 @@ public class AreaBoundaryTests : BlogBunitContext
             new DateTime(2026, 10, 2, 9, 30, 0, DateTimeKind.Utc), "An Author", null, [], null, 12, 3);
 
         var publicTags = Render<TagPills>(p => p.Add(x => x.Tags, tags));
-        StayEnhanced(publicTags.Find("a.tag-pill"), "tag links on the public post page stay enhanced navigations");
+        StayEnhanced(publicTags.Find("a.tag-pill"), "tag links on the public post page carry no opt-out");
         var publicRelated = Render<RelatedPosts>(p => p.Add(x => x.Items, [post]));
         StayEnhanced(publicRelated.Find("a.related-posts__link"),
-            "related links on the public post page stay enhanced navigations");
+            "related links on the public post page carry no opt-out");
 
         var staffTags = RenderInArea<TagPills>(true, p => p.Add(x => x.Tags, tags));
         BeAcrossTheBoundary(staffTags.Find("a.tag-pill"),
@@ -139,7 +139,7 @@ public class AreaBoundaryTests : BlogBunitContext
     public void NotFoundContent_StaffArea_TheLinksLoadFreshDocuments()
     {
         var publicPage = Render<NotFoundContent>();
-        StayEnhanced(publicPage.Find("a.mud-button-root"), "the not-found links on a public page stay enhanced");
+        StayEnhanced(publicPage.Find("a.mud-button-root"), "the not-found links on a public page carry no opt-out");
 
         var staffPage = RenderInArea<NotFoundContent>(true);
         var links = staffPage.FindAll("a.mud-button-root");
@@ -159,7 +159,7 @@ public class AreaBoundaryTests : BlogBunitContext
 
         var cut = Render<MainLayout>();
         await cut.WaitForAssertionAsync(() => cut.Find("a[href='/admin/posts']"));
-        StayEnhanced(cut.Find("a[href='/search']"), "on a public page the public links stay enhanced");
+        StayEnhanced(cut.Find("a[href='/search']"), "on a public page the public links carry no opt-out");
         BeAcrossTheBoundary(cut.Find("a[href='/admin/posts']"), "on a public page the staff links cross");
 
         navigation.NavigateTo("/admin/posts");

@@ -96,20 +96,6 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** `SearchPageTests` and the E2E `StaticSearchTests` cover the field; none is known to assert that the native clear button or Escape-clear is absent, so check by hand in a WebKit or Blink browser.
 - **Upgrade check:** re-check in Safari and Chrome after a browser upgrade; drop the CSS if `type=search` stops adding decorations. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** still needed in Chromium: a scratch Playwright script on Chromium 159.0.8154.6 (a bare `<input type=search>` without this CSS) still gets the native clear button (`::-webkit-search-cancel-button` computes `display: inline-block`, `appearance: auto`), and Escape still empties the field; `StaticSearchTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Safari was not checked (none here), so the by-hand WebKit check is still open.
 
-### W-004: Enhanced navigation resets `<html>` attributes to the server's copy
-
-- **Library:** Blazor's enhanced navigation patches `<html>` (`data-theme`, the `sidebar-collapsed` class) and the theme switch back to the server's markup, which knows neither (script sets them).
-- **Our code:** `shell.js` `restoreSavedState` puts the saved theme and sidebar state back on `<html>`; `static-glue.js` `boot` calls it and re-syncs the theme switch (`showThemeMode`) after every enhanced navigation.
-- **Fails without it:** E2E `StaticGlueTests.ThemeAndSidebarChoices_SurviveAnEnhancedNavigation`.
-- **Upgrade check:** remove both calls and run that test; .NET 11 may preserve `<html>` attributes across enhanced navigation. **Re-checked on 11.0 RC 2 (16a):** still needed: with the `restoreSavedState`/`showThemeMode` calls removed from `static-glue.js`, `StaticGlueTests.ThemeAndSidebarChoices_SurviveAnEnhancedNavigation` fails on 11.0 RC 2 (enhanced navigation still resets `<html>`).
-
-### W-006: `data-enhance` on the search GET form
-
-- **Library:** a plain `<form method="get">` is a full page load; Blazor handles it as an enhanced navigation only with the `data-enhance` attribute.
-- **Our code:** `Components/Pages/Search.razor` marks its GET form `data-enhance`.
-- **Fails without it:** E2E `StaticSearchTests.Enter_SearchesByUrl_ShowsTheResults_WithoutAFullReload`.
-- **Upgrade check:** remove the attribute and run that test; behaviour of `data-enhance` on forms may change in .NET 11. **Re-checked on 11.0 RC 2 (16a):** still needed: without `data-enhance`, `StaticSearchTests.Enter_SearchesByUrl_ShowsTheResults_WithoutAFullReload` fails on 11.0 RC 2.
-
 ### W-007: The staff-area CSP boundary
 
 - **Library:** MudBlazor grids, dialogs and tabs write inline `style` attributes; the CSP is fixed per document and enhanced navigation keeps the first document's policy.
@@ -189,26 +175,12 @@ entry and a marker in the same commit (AGENTS.md, "Workarounds").
 - **Fails without it:** E2E `MobileOutlineTests`, `PostRailStickyTests` and `ScrollSpyTests` (Chromium only; Safari behaviour is a manual check).
 - **Upgrade check:** after a browser or Playwright upgrade run those classes, then clear the inline height in `measurePanelFootprint` and see whether the outline sticks at 49 px again. **Re-checked on 11.0 RC 2 (16a):** The browser is not part of this upgrade (unchanged); the suites of brief 16a pass with it on 11.0 RC 2. **Re-checked on Playwright 1.65.2 (#152):** `MobileOutlineTests`, `PostRailStickyTests` and `ScrollSpyTests` pass (all with Playwright 1.65.2 and its Chromium 159.0.8154.6 against `./start-local.sh --e2e --instance 7` (output cache off, as `dev/run-e2e.sh` starts it), in one 97/97 run of the 15 classes these entries name). Probe: with `panelEl.style.height = ''` and `panelEl.style.marginBottom = ''` added at the top of `measurePanelFootprint` (the old clearing), `MobileOutlineTests.PostPage_AcrossThePinThreshold_NoFrameShowsAnEmptyAreaUnderTheRow` fails (27 frames in which the block is more than 8 px taller than the 48 px row while the list is not painted; 40 in a first run), and the other 29 tests of those classes and `MobileContentsPanelTests` pass (none asserts the 49 px stick itself, so that symptom was not observed either way). Reverted, all 30 pass again. Still needed.
 
-### W-085: The previous post's scroll listeners are torn down after an enhanced navigation
-
-- **Library:** an enhanced navigation disposes no component and runs no page unload, so listeners and observers started for the previous post stay.
-- **Our code:** `static-glue.js` `boot` calls `blogPost.teardownPost()` when the new page has no outline or no post (`post.js` `teardownPost`, `teardownScrollSpy`, `teardownContentsPanel`).
-- **Fails without it:** E2E `StaticGlueTests.LeavingAPost_ByEnhancedNavigation_LeavesNoScrollHandlerBehind` and `AfterFiveEnhancedRoundTrips_EverythingStillWorks_AndAScrollFiresTheSpyOnce`.
-- **Upgrade check:** remove the two calls and run both tests. **Re-checked on 11.0 RC 2 (16a):** still needed: with the `teardownPost()` call removed, `StaticGlueTests.LeavingAPost_ByEnhancedNavigation_LeavesNoScrollHandlerBehind` fails on 11.0 RC 2 (`AfterFiveEnhancedRoundTrips...` passed).
-
 ### W-086: The three-icon `ThemeSwitch` driven by `data-mode`
 
 - **Library:** a static reading page has no circuit, so nothing re-renders the button when the theme changes.
 - **Our code:** `ThemeSwitch.razor` renders all three icons and `ThemeSwitch.razor.css` shows the one picked by the button's `data-mode`; `static-glue.js` `showThemeMode` changes `data-mode`, title and label itself.
-- **Fails without it:** E2E `StaticGlueTests.ThemeSwitch_TheVisibleIconFollowsTheMode_OnFirstLoad_AndAfterAnEnhancedNavigation`.
+- **Fails without it:** E2E `StaticGlueTests.ThemeSwitch_TheVisibleIconFollowsTheMode_OnFirstLoad_AndAfterFollowingALink`.
 - **Upgrade check:** if the reading pages get a circuit again (or a static `@onclick` works), a single re-rendered icon is enough. **Re-checked on 11.0 RC 2 (16a):** still needed: the reading pages are still static (no circuit); `StaticGlueTests.ThemeSwitch_TheVisibleIconFollowsTheMode_...` passes on 11.0 RC 2.
-
-### W-087: Page scripts are started again on `enhancedload`
-
-- **Library:** an enhanced navigation swaps the page's DOM without loading a new document, so module scripts do not run again.
-- **Our code:** `static-glue.js` registers `boot` for Blazor's `enhancedload` event as well as the first load; every start is idempotent or tears the previous one down.
-- **Fails without it:** E2E `StaticGlueTests.AfterFiveEnhancedRoundTrips_EverythingStillWorks_AndAScrollFiresTheSpyOnce` and `ReadingPageNavigationTests`.
-- **Upgrade check:** remove the listener and run those tests. **Re-checked on 11.0 RC 2 (16a):** still needed: with the `enhancedload` listener removed, `StaticGlueTests.AfterFiveEnhancedRoundTrips_EverythingStillWorks_AndAScrollFiresTheSpyOnce` (both viewports) and `ReadingPageNavigationTests.CategoryNavigation_ClientSide_ShowsCorrectContent` fail on 11.0 RC 2.
 
 ### W-098: The output cache's serializer changes the case of a header value
 
@@ -857,3 +829,7 @@ IDs that no longer have an entry. They are never reused. These are plain lines, 
 - W-013: forwarded headers switched on by `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, which clears the trusted proxies and networks and so trusted every peer, was removed in brief 13b (review 2026-10-19, finding 8): the Web calls `UseForwardedHeaders` itself, once, first in the pipeline, with `ForwardedHeaders:KnownNetworks` (the k8s base sets the k3s pod network) and `ForwardLimit` 1, and the API handles no forwarded headers; `ForwardedHeadersOnceTests` pins the single pass and the untrusted-peer case.
 - W-034: the raw ADO command for `pg_try_advisory_xact_lock` in `BackgroundJobLock` was retired in brief 16a (11.0 RC 2): EF's scalar `SqlQuery<bool>` with the column aliased `"Value"` composes the bare function call fine (`SELECT pg_try_advisory_xact_lock({jobId}) AS "Value"` on the tick's own transaction); `BackgroundJobLockTests`, `ScheduledPublisherTests` and the full API and Web suites pass with it. The probe is now an EF command, visible to command interceptors like every other.
 - W-049: the second, explicit `CircuitSettings.Read` call in the Web's `Program.cs` was retired in brief 16a (11.0 RC 2), as its upgrade check says: `CircuitLimitTests` (an invalid `Croft:Web:Circuits:*` value fails start-up) passes without it, because ASP.NET Core 11 still materialises `CircuitOptions` during host start and the options callback's own `CircuitSettings.Read` throws there.
+- W-004: restoring `data-theme`, `sidebar-collapsed` and the theme switch after an enhanced navigation was retired in brief 23a: the reading pages load no `blazor.web.js`, so nothing patches `<html>` from the server's markup. `shell.js` `restoreSavedState` stays, as ordinary code, for the first load and for a document restored from the back/forward cache (`ReadingPagesWithoutBlazorTests.ARestoreFromTheBackForwardCache_ShowsTheSavedThemeAndSidebar`).
+- W-006: `data-enhance` on the search GET form was removed in brief 23a: with no `blazor.web.js` on the reading pages the form is a plain GET form, a full page load.
+- W-085: `post.js` `teardownPost` and its call were removed in brief 23a: every link loads a new document, so no earlier post's listeners exist. `teardownScrollSpy` and `teardownContentsPanel` stay, because the two init functions call them to be repeatable on interactive pages.
+- W-087: the `enhancedload` listener in `static-glue.js` was removed in brief 23a: there is no enhanced navigation on the reading pages, so the module runs once for each document.

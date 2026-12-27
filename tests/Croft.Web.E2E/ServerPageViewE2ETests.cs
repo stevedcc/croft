@@ -59,7 +59,7 @@ public class ServerPageViewE2ETests : WebTest
     }
 
     [Test]
-    public async Task EnhancedNavigation_CountsThePostNavigatedTo()
+    public async Task LinkNavigation_CountsThePostNavigatedTo()
     {
         var (slug, postId) = (await CreatePublishedPostsAsync(1))[0];
 
@@ -69,14 +69,14 @@ public class ServerPageViewE2ETests : WebTest
             await page.GotoAsync(BaseUrl);
             await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
             await WaitForInteractiveAsync(page);
-            await page.EvaluateAsync("() => { window.__viewNavMarker = 'same document'; }");
+            await page.EvaluateAsync("() => { window.__viewNavMarker = 'home document'; }");
 
             await page.Locator($"a[href='/post/{slug}']").First.ClickAsync();
             await page.WaitForURLAsync(url => url.EndsWith($"/post/{slug}"));
             await WaitForInteractiveAsync(page);
 
-            Assert.That(await page.EvaluateAsync<string?>("() => window.__viewNavMarker ?? null"), Is.EqualTo("same document"),
-                "the navigation must have been an enhanced one (one document)");
+            Assert.That(await page.EvaluateAsync<string?>("() => window.__viewNavMarker ?? null"), Is.Null,
+                "the navigation must have loaded a new document");
         }
 
         await AssertTotalViewsEventuallyAsync(postId, 1);

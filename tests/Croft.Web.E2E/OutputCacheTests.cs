@@ -4,8 +4,7 @@ namespace Croft.Web.E2E;
 
 /// <summary>
 /// Brief 14b item 1, in a real browser against a real stack: an anonymous reader's page comes from
-/// the Web pod's memory, and a cached page still lets Blazor's enhanced navigation patch the next
-/// page in. Runs only on instances with the output cache on (dev/run-e2e.sh --output-cache, which the
+/// the Web pod's memory, a link to a cached page too. Runs only on instances with the output cache on (dev/run-e2e.sh --output-cache, which the
 /// plain dev/run-e2e.sh also does after the main suite): the main suite runs with page caching off,
 /// because its tests publish through the API behind the Web app's back and read the page at once,
 /// which a cache that is up to a minute stale would turn into a lottery.
@@ -45,7 +44,7 @@ public class OutputCacheTests : StaticReadingTest
     }
 
     [Test]
-    public async Task AClickToACachedPage_IsStillAnEnhancedNavigation()
+    public async Task AClickToACachedPage_LoadsItFromTheCache()
     {
         var title = $"Cached target {RunId}";
         var post = await PublishAsync(title, "## A section\n\nThe page a link leads to.");
@@ -65,8 +64,8 @@ public class OutputCacheTests : StaticReadingTest
         await Page.WaitForURLAsync(url => url.EndsWith($"/post/{post.Slug}"));
         await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = title, Level = 1 })).ToBeVisibleAsync();
 
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__navigationMarker"), Is.EqualTo("before-the-click"),
-            "a full document load happened: the cached page lost the header that lets Blazor patch the page in");
+        Assert.That(await Page.EvaluateAsync<string?>("() => window.__navigationMarker ?? null"), Is.Null,
+            "the link must load a new document");
         Assert.That(ApiRequestsFor($"posts/{post.Slug}") - before, Is.Zero, "and the page came from the cache");
     }
 

@@ -4,8 +4,8 @@ namespace Croft.Web.E2E;
 
 /// <summary>
 /// Brief 09f item 3: the search is a plain GET form, so it works on the static page (no circuit).
-/// Enter in the field and the button both submit it to /search?q=term by enhanced navigation (the
-/// window marker survives: no full document load) and the results show; the pager's links keep
+/// Enter in the field and the button both submit it to /search?q=term, loading a new document
+/// (the window marker is gone), and the results show; the pager's links keep
 /// q and paging works the same way; the header says "1 result" for one and "2 results" for two.
 /// Fixtures: a run-keyed term found by exactly one post, one found by exactly two, and one found
 /// by 11 (a real second page; the page size is 10).
@@ -24,7 +24,7 @@ public class StaticSearchTests : StaticReadingTest
     private static bool _dataReady;
 
     [Test]
-    public async Task Enter_SearchesByUrl_ShowsTheResults_WithoutAFullReload()
+    public async Task Enter_SearchesByUrl_ShowsTheResults()
     {
         await EnsureFixturesAsync();
         var sockets = EventLog.WebSocketUrls(Page);
@@ -38,8 +38,8 @@ public class StaticSearchTests : StaticReadingTest
         await Page.WaitForURLAsync(url => url.EndsWith($"/search?q={OneTerm}"));
         await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = $"1 result for '{OneTerm}'" })).ToBeVisibleAsync();
         await Expect(Page.Locator(".post-card", new PageLocatorOptions { HasText = SoloTitle })).ToBeVisibleAsync();
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "Enter must search by enhanced navigation: a full document load would drop the window marker.");
+        Assert.That(await Page.EvaluateAsync<string?>("() => window.__docMarker ?? null"), Is.Null,
+            "Enter must load the results as a new document.");
         await Expect(Page.Locator("#search-field")).ToHaveValueAsync(OneTerm);
         Assert.That(sockets.Snapshot(), Is.Empty, "searching must open no circuit.");
     }
@@ -58,8 +58,8 @@ public class StaticSearchTests : StaticReadingTest
         await Page.WaitForURLAsync(url => url.EndsWith($"/search?q={TwoTerm}"));
         await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = $"2 results for '{TwoTerm}'" })).ToBeVisibleAsync();
         await Expect(Page.Locator(".post-card")).ToHaveCountAsync(2);
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "the button must search by enhanced navigation too.");
+        Assert.That(await Page.EvaluateAsync<string?>("() => window.__docMarker ?? null"), Is.Null,
+            "the button must load a new document too.");
     }
 
     [Test]
@@ -94,8 +94,8 @@ public class StaticSearchTests : StaticReadingTest
         await Page.WaitForURLAsync(url => url.Contains($"q={ManyTerm}&page=2"));
         await Expect(Page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = $"11 results for '{ManyTerm}'" })).ToBeVisibleAsync();
         await Expect(Page.Locator(".post-card")).ToHaveCountAsync(1);
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "paging is an enhanced navigation too.");
+        Assert.That(await Page.EvaluateAsync<string?>("() => window.__docMarker ?? null"), Is.Null,
+            "paging loads a new document too.");
     }
 
     [TestCase(1440, 900)]
