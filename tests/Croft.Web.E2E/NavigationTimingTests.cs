@@ -6,9 +6,10 @@ namespace Croft.Web.E2E;
 /// <summary>
 /// Brief 23a item 5: what a click on a link between reading pages costs, measured the same way on
 /// an enhanced navigation and on a full page load. From the click to the second animation frame
-/// after the target's h1 is in the document, the path is the target's and the document has a
-/// first-contentful-paint entry. Opt-in: <c>dev/run-e2e.sh --navigation-timing [--web-dir
-/// &lt;folder&gt;]</c> serves a Release publish of the Web app with its output cache on. The limit
+/// after the target's h1 is in the document and the path is the target's. It does not wait for a
+/// first-contentful-paint entry: an enhanced navigation has one from before the click, so only a new
+/// document would pay for the wait. A new document's paint entry is reported beside it. Opt-in:
+/// <c>dev/run-e2e.sh --navigation-timing [--web-dir &lt;folder&gt;]</c> serves a Release publish of the Web app with its output cache on. The limit
 /// is a comparison of two runs, so the test reports the figures and asserts only that every run
 /// measured what it says it did.
 /// </summary>
@@ -27,8 +28,7 @@ public class NavigationTimingTests : StaticReadingTest
             const check = () => {
                 const path = sessionStorage.getItem('navPath');
                 if (path && sessionStorage.getItem('navStart') && location.pathname === path
-                    && [...document.querySelectorAll('h1')].some(h => h.textContent.trim() === sessionStorage.getItem('navHeading'))
-                    && performance.getEntriesByName('first-contentful-paint').length > 0) {
+                    && [...document.querySelectorAll('h1')].some(h => h.textContent.trim() === sessionStorage.getItem('navHeading'))) {
                     requestAnimationFrame(() => requestAnimationFrame(() => sessionStorage.setItem('navEnd', now())));
                     return;
                 }
@@ -70,9 +70,10 @@ public class NavigationTimingTests : StaticReadingTest
             {
                 var times = new List<double>(Runs);
                 var newDocuments = 0;
+                var paints = new List<double>(Runs);
                 for (var run = 0; run <= Runs; run++)
                 {
-                    var (milliseconds, newDocument, views) = await MeasureAsync(transition, viewport, proxied ? proxy : null);
+                    var (milliseconds, paint, views) = await MeasureAsync(transition, viewport, proxied ? proxy : null);
                     if (run == 0)
                     {
                         // Discarded: it fills the server's output cache. Its requests are reported.
@@ -81,14 +82,22 @@ public class NavigationTimingTests : StaticReadingTest
                     }
 
                     times.Add(milliseconds);
-                    newDocuments += newDocument ? 1 : 0;
+                    if (paint is { } painted)
+                    {
+                        newDocuments++;
+                        paints.Add(painted);
+                    }
                 }
 
                 Assert.That(times, Has.All.GreaterThan(0));
                 times.Sort();
+                paints.Sort();
+                var paintReport = paints.Count == Runs
+                    ? string.Create(CultureInfo.InvariantCulture, $"; first contentful paint {paints[Runs / 2]:F1} ms")
+                    : "";
                 report.AppendLine(CultureInfo.InvariantCulture,
                     $"{viewport.Width}x{viewport.Height} {transition.Name}: median {times[Runs / 2]:F1} ms "
-                    + $"(min {times[0]:F1}, max {times[^1]:F1}, n={Runs}, new document in {newDocuments})");
+                    + $"(min {times[0]:F1}, max {times[^1]:F1}, n={Runs}, new document in {newDocuments}){paintReport}");
             }
         }
 
@@ -96,7 +105,7 @@ public class NavigationTimingTests : StaticReadingTest
         await File.WriteAllTextAsync($"/tmp/blog-e2e-{InstanceNumber}-navigation-timing.txt", report.ToString());
     }
 
-    private async Task<(double Milliseconds, bool NewDocument, string Views)> MeasureAsync(
+    private async Task<(double Milliseconds, double? Paint, string Views)> MeasureAsync(
         Transition transition, ViewportSize viewport, LatencyProxy? proxy)
     {
         await using var context = await NewMeasuringContextAsync(viewport, proxy);
@@ -117,11 +126,14 @@ public class NavigationTimingTests : StaticReadingTest
         var milliseconds = await page.EvaluateAsync<double>("() => sessionStorage.getItem('navEnd') - sessionStorage.getItem('navStart')");
         var newDocument = await page.EvaluateAsync<bool>("() => window.__navDocument !== true");
         await SettleAsync(page);
+        double? paint = newDocument
+            ? await page.EvaluateAsync<double>("() => performance.timeOrigin + performance.getEntriesByName('first-contentful-paint')[0].startTime - sessionStorage.getItem('navStart')")
+            : null;
         var views = proxy is null
             ? "requests not counted"
             : string.Create(CultureInfo.InvariantCulture,
                 $"first view {firstRequests} requests / {firstBytes} B, second view {proxy.Requests - requests} requests / {proxy.ResponseBytes - bytes} B");
-        return (milliseconds, newDocument, views);
+        return (milliseconds, paint, views);
     }
 
     private static async Task SettleAsync(IPage page)
