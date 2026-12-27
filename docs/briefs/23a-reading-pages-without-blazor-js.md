@@ -9,6 +9,8 @@ Read AGENTS.md first. TDD, break-it-once, E2E once at the end, final review. Wri
 necessary: the register entries whose markers it removes, the unit tests, and its rows of item 4's table,
 so the unit suites are green at every commit. Item 4 is a list, not a commit.
 
+*Revision 3: the minor notes of the second round (GLM and MiMo, both "yes").*
+
 *Revision 2: after the first review round (GLM and MiMo, both "no"). The import map's place and its keys,
 the commit structure, a metric that exists on both designs, the missing tests in item 4, and the smaller
 findings. New: item 2's early load of `shell.js`, and the highlight theme's URL.*
@@ -69,14 +71,18 @@ down (W-085). `Search.razor` marks its form `data-enhance` (W-006).
   `showThemeMode(shell.currentMode())`, and nothing else: running `boot` again would stack listeners, and
   the rest of the page's state (drawer, contents panel, scroll spy) is restored as it was left.
   `boot` keeps calling both, as today. `restoreSavedState` therefore stays in `shell.js`, as ordinary
-  code: remove its W-004 marker and correct its comment.
+  code: remove its W-004 marker and correct its comment. The W-004 block in `static-glue.js`' `boot`
+  loses its marker in the same commit.
 - `post.js`: remove `teardownPost` and its export. `teardownScrollSpy` and `teardownContentsPanel` stay,
   because the two init functions call them to be repeatable; remove their W-085 markers and correct the
   comments.
 - `Search.razor`: remove `data-enhance` and its marker. The form stays a plain GET form.
 - Correct every comment, test name and assertion message that says reading pages use enhanced navigation
-  (`git grep -n enhanced -- src tests`), and those that say Blazor reuses the page instance there
-  (`Search.razor` around lines 66 and 103, and W-023's entry).
+  (`git grep -n enhanced -- src tests`), and those that say Blazor reuses the page instance there:
+  the seven reading pages each have one at `OnParametersSetAsync`, `Search.razor` also has the W-023
+  marker's text, then `PostPageTests.cs` (163) and W-023's entry. Leave `PostEditPage` and
+  `DraftReviewPage` alone, where it is still true, and the bUnit tests, which re-render one instance
+  themselves.
   `toc-inline--enhanced` is a CSS class and has nothing to do with it.
 
 **Leave alone.** W-007 (`AdminArea`, `SidebarNav`): interactive documents still need it. W-098
@@ -127,13 +133,17 @@ load would revalidate them: 1 request on a list page, 12 on a post, and one more
   `Program.cs` after `MapStaticAssets()`, so that it fails at start-up and not on a reader's request.
 - `App.razor`, static documents only: `<script type="importmap">` with exactly that text, as a
   `MarkupString` like the theme bootstrap. **It goes after `<base href="/">` and before the first module
-  script or preload.** Before `<base>` the keys resolve against the page's own URL, and the map works on
+  script or `modulepreload`** (the font preloads may be on either side). Before `<base>` the keys resolve against the page's own URL, and the map works on
   the home page only (measured in both engines by the GLM review).
 - Directly after it, `<link rel="modulepreload">` for the fingerprinted `shell.js` with its `integrity`:
   today the browser learns of it only after `static-glue.js` has arrived. Only this one; `post.js` is
-  needed after the content is painted.
+  needed after the content is painted. Accepted: a browser without `integrity` in import maps may load
+  `shell.js` a second time from its cache, and one without import maps warns about an unused preload.
 - `PostBody.razor`: `data-highlight-theme-href` on `.markdown-body` with the fingerprinted URL of
   `css/highlight-theme.css`. `post.js` links that URL, and the plain one if the attribute is missing.
+  `PostBody` is the first component under bUnit to use `@Assets`. If those tests fail for want of a
+  registration, register `ResourceAssetCollection.Empty` in `BlogBunitContext`; that is test set-up, not
+  an assertion.
 - `ScriptSourcesCspContributor`: the hash of that text joins `script-src` for `CspDocumentKind.Static`.
 - Do not use Blazor's `<ImportMap />`: it maps every asset of the app, the admin's included, and its text
   is not ours to hash.
@@ -151,6 +161,8 @@ before 127, Firefox before 138, Safari before 18) ignore that key.
   from the files and **resolves each against the importing file's path** before it looks the key up; every
   `integrity` value equals the SHA-256 of the bytes served at that URL. Break-it-once: leave one
   highlight.js language out.
+- Unit: `PostBody` renders the attribute with the URL the assets collection gives. Break-it-once: drop the
+  attribute; this test and the E2E below fail.
 - Unit: an interactive document renders no import map and no preload, and its policy has no new hash.
 - Unit: in the rendered HTML the map comes after `<base>` and before the first `type="module"` and
   `modulepreload`. Break-it-once: move it above `<base>`; the next test fails too.
@@ -169,7 +181,8 @@ static documents only. No `default` policy, no named policy. Remove the W-091 fi
   walk over home, post with code, category, tag, search, static page, Mastodon reply and not-found, with
   theme switch, contents panel and phone menu, raises zero violations **of any disposition**. Break-it-once: one `innerHTML` write in `post.js`.
 - New: `document.body.innerHTML = '<b>x</b>'` run in a reading page throws a `TypeError`: it is enforced,
-  not only announced.
+  not only announced. Ignore the test, with that reason, only where `window.trustedTypes` is undefined and
+  the browser is not Chromium or Firefox.
 - The same walk in Firefox and WebKit through `CspPublicPagesTests` (`--browser firefox`, `webkit`).
 
 ## Item 4: the existing tests that assert the old design
@@ -211,8 +224,10 @@ carries the change.
 **What is measured.** On main a click patches the same document, so there is no new paint entry to read.
 The metric must exist on both designs: from the click (a capturing listener writes
 `performance.timeOrigin + performance.now()` to `sessionStorage`) to the second animation frame after the
-target's `h1` with the expected text is in the document and `location.pathname` is the target's. An init
-script takes the end time, on the absolute clock. Two transitions, home → post and post → category, at
+target's `h1` with the expected text is in the document, `location.pathname` is the target's and the
+document has a `first-contentful-paint` entry (on main the first page's, on this branch the new page's, so
+"painted" holds on both). An init script takes the end time, on the absolute clock; the test puts the
+expected path and heading into `sessionStorage` before the click. Two transitions, home → post and post → category, at
 1280 × 900 and 390 × 844; n = 9 after one discarded run, a new browser context each run; median.
 
 **How.**
@@ -226,8 +241,8 @@ script takes the end time, on the absolute clock. Two transitions, home → post
   proxy (Chromium needs `<-loopback>` in the bypass list). Not `page.route`: routing turns the browser's
   HTTP cache off. If Firefox or WebKit do not send localhost through a proxy, measure them without
   latency and say so.
-- **Main:** publish 07f1906's Web app from a scratch checkout on disk (not under `/tmp`, which may be
-  memory) and pass the folder with `--web-dir`. The same test binary measures both, main first, straight
+- **Main:** publish 07f1906's Web app from a git worktree at `.superpowers/main-07f1906` inside your own
+  worktree (git-ignored, on disk; `/tmp` may be memory; remove it afterwards) and pass the folder with `--web-dir`. The same test binary measures both, main first, straight
   after each other, on an otherwise idle machine.
 
 **Limit: in Chromium, each of the four medians is at most main's plus 50 ms.** The spike's difference was 5
