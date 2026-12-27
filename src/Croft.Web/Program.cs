@@ -257,6 +257,7 @@ builder.Services.AddSingleton<IMarkdownRenderer, MarkdownRenderer>();
 builder.Services.AddSingleton<IIconCatalog, IconCatalog>();
 builder.Services.AddSingleton<ISitemapService, SitemapService>();
 builder.Services.AddSingleton<StaticAssetIntegrity>();
+builder.Services.AddSingleton<ScriptImportMap>();
 builder.Services.AddSingleton<IFeedService, FeedService>();
 // Brief 14a: the pod warms itself up (its own public reads, over loopback) before it reports ready.
 builder.Services.AddCroftWarmup<WebWarmupPlan>(builder.Configuration);
@@ -535,6 +536,10 @@ app.UseMiddleware<HeadRequestMiddleware>();
 // END WORKAROUND(W-101)
 
 app.MapStaticAssets();
+
+// The static documents' import map is built here, so that a module without a fingerprinted name or a
+// digest stops start-up and not a reader's request.
+app.Services.GetRequiredService<ScriptImportMap>().Initialize(((IEndpointRouteBuilder)app).DataSources);
 
 // A site file at a static asset's URL would never be served (the asset wins): refuse it now.
 SiteFilesService.EnsureNoStaticAssetShadowing(

@@ -17,8 +17,11 @@ public class StaticAssetTests : WebTest
 
     /// <summary>The post-page-only assets: post.js (→ highlight.js core + grammars) and the
     /// highlight theme. List pages must never request any of them.</summary>
+    private static readonly Regex PostScriptPath = new(@"/post(\.[A-Za-z0-9_-]+)?\.js$", RegexOptions.Compiled);
+    private static readonly Regex HighlightModulePath = new("/highlightjs/", RegexOptions.Compiled);
+    private static readonly Regex HighlightThemePath = new(@"/highlight-theme(\.[A-Za-z0-9_-]+)?\.css$", RegexOptions.Compiled);
     private static readonly Regex PostAssetPath = new(
-        @"/post\.js$|/highlightjs/|/highlight-theme\.css$", RegexOptions.Compiled);
+        $"{PostScriptPath}|{HighlightModulePath}|{HighlightThemePath}", RegexOptions.Compiled);
 
     [Test]
     public async Task HomePage_OwnStylesheet_IsServedWith200_AndMudBlazorStylesheetIsNotFetched()
@@ -77,9 +80,9 @@ public class StaticAssetTests : WebTest
         responseLog.Stop();
         var responses = responseLog.Snapshot();
 
-        foreach (var expected in new[] { "/post.js", "/highlightjs/", "/highlight-theme.css" })
+        foreach (var expected in new[] { PostScriptPath, HighlightModulePath, HighlightThemePath })
         {
-            var matches = responses.Where(r => UrlPath(r).Contains(expected, StringComparison.Ordinal)).ToList();
+            var matches = responses.Where(r => expected.IsMatch(UrlPath(r))).ToList();
             Assert.That(matches, Is.Not.Empty, $"the post page must request the asset {expected}");
             foreach (var match in matches)
             {

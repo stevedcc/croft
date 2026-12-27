@@ -48,4 +48,16 @@ public class PostBodyTests : BlogBunitContext
 
         JSInterop.VerifyInvoke("blogPost.decorateImages", calledTimes: 1);
     }
+
+    [Fact]
+    public void PostBody_NamesTheHighlightThemeByTheUrlTheAssetsGive()
+    {
+        // post.js links the stylesheet by this URL, so that the fingerprinted (immutably cached) one is used.
+        AddAsset("css/highlight-theme.abc123.css", "css/highlight-theme.css");
+
+        var cut = Render<PostBody>(p => p
+            .Add(x => x.Markdown, new RenderedMarkdown("<p>Body.</p>", [])));
+
+        cut.Find(".markdown-body").GetAttribute("data-highlight-theme-href").Should().Be("css/highlight-theme.abc123.css");
+    }
 }

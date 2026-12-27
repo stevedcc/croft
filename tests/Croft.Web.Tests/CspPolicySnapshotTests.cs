@@ -1,5 +1,8 @@
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Encodings.Web;
 using Croft.Web.Services;
 using AwesomeAssertions;
@@ -53,7 +56,8 @@ public class CspPolicySnapshotTests
         response.StatusCode.Should().Be(status, kind);
         response.Headers.GetValues("Content-Security-Policy").Should().ContainSingle(
             "one middleware writes one enforcing header").Which
-            .Should().Be(CspSnapshots.For(kind), $"the {kind}'s policy is pinned by CspSnapshots.txt");
+            .Should().Be(CspSnapshots.For(kind, await response.Content.ReadAsStringAsync()),
+                $"the {kind}'s policy is pinned by CspSnapshots.txt");
     }
 
     [Theory]
@@ -85,7 +89,7 @@ public class CspPolicySnapshotTests
         }
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(bool signedIn) =>
+    internal static WebApplicationFactory<Program> CreateFactory(bool signedIn) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("ApiBaseUrl", "http://blog-api.blog.svc.cluster.local/");
@@ -146,16 +150,44 @@ public class CspPolicySnapshotTests
 }
 
 /// <summary>Reads CspSnapshots.txt: "[kind]" headers, each followed by the policy on one line;
-/// lines starting with # are comments.</summary>
+/// lines starting with # are comments. The token <c>{import-map}</c> stands for the source that
+/// allows the static documents' import map: its hash changes with every edit of a mapped file, so
+/// it is computed here from a rendered page.</summary>
 internal static class CspSnapshots
 {
-    public static string For(string kind)
+    private const string ImportMapToken = "{import-map}";
+
+    private static readonly Lazy<string> HomeDocument = new(() =>
+    {
+        using var factory = CspPolicySnapshotTests.CreateFactory(signedIn: false);
+        using var client = factory.CreateClient();
+        return client.GetStringAsync("/").GetAwaiter().GetResult();
+    });
+
+    /// <summary>The source allowing the import map that <paramref name="html"/> carries.</summary>
+    public static string ImportMapSource(string html)
+    {
+        var map = Regex.Match(html, "<script type=\"importmap\">(?<text>.*?)</script>", RegexOptions.Singleline);
+        map.Success.Should().BeTrue("a static document carries an import map");
+        return $"'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(map.Groups["text"].Value)))}'";
+    }
+
+    /// <summary>The snapshot of <paramref name="kind"/>. <paramref name="html"/> is the document the
+    /// policy came with; without one (or for a document with no import map) the home page's is used.</summary>
+    public static string For(string kind, string? html = null)
     {
         var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "CspSnapshots.txt"))
             .Where(line => !line.StartsWith('#') && line.Length > 0)
             .ToList();
         var header = lines.IndexOf($"[{kind}]");
         header.Should().BeGreaterThanOrEqualTo(0, $"CspSnapshots.txt has a [{kind}] section");
-        return lines[header + 1];
+        var policy = lines[header + 1];
+        if (!policy.Contains(ImportMapToken, StringComparison.Ordinal))
+        {
+            return policy;
+        }
+
+        var document = html?.Contains("type=\"importmap\"", StringComparison.Ordinal) == true ? html : HomeDocument.Value;
+        return policy.Replace(ImportMapToken, ImportMapSource(document));
     }
 }

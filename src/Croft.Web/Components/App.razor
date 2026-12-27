@@ -1,5 +1,6 @@
 ﻿@inject Branding Branding
 @inject Croft.Web.Services.StaticAssetIntegrity Integrity
+@inject Croft.Web.Services.ScriptImportMap ImportMap
 @inject Croft.Web.Theme.ThemeStylesheet Theme
 @using Croft.Web.Security.Csp
 <!DOCTYPE html>
@@ -14,6 +15,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     @* END WORKAROUND(W-017) *@
     <base href="/" />
+    @if (PageRenderMode is null)
+    {
+        @* The page modules import each other by plain names; the map sends those to the fingerprinted,
+           immutably cached files. After <base>, which its keys resolve against, and before the first
+           module script or preload, which would otherwise ignore it. The policy allows this text by its
+           hash (ScriptSourcesCspContributor). *@
+        <script type="importmap">@((MarkupString)ImportMap.Text)</script>
+        @* shell.js would otherwise be discovered only once static-glue.js has arrived. *@
+        <link rel="modulepreload" href="@Assets["js/shell.js"]" integrity="@Integrity.Of(Assets["js/shell.js"])" />
+    }
     <link rel="preload" href="@Assets["fonts/CroftSerif-Regular.woff2"]" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="@Assets["fonts/CroftSerif-Italic.woff2"]" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="@Assets["fonts/CroftSerif-Bold.woff2"]" as="font" type="font/woff2" crossorigin />
