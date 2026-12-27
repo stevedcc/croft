@@ -397,8 +397,8 @@ if [ -f "$ROOT/.env" ]; then
 fi
 
 if [ "$PUBLISHED_CSS" -eq 1 ] || [ "$NAVIGATION_TIMING" -eq 1 ]; then
-    # The test (or, for --navigation-timing, this script) runs the published Web app on this instance's Web port, in the place of the Debug
-    # one: stop that one (only it, by its PID file) and pass on what start-local.sh gave it.
+    # The test (or, for --navigation-timing, this script) runs the published Web app on this
+    # instance's Web port, in the place of the Debug one: stop that one (only it, by its PID file) and pass on what start-local.sh gave it.
     instance_params e2e "$FIRST_INSTANCE"
     kill "$(cat "$INSTANCE_WEB_PID")"
     rm -f "$INSTANCE_WEB_PID"

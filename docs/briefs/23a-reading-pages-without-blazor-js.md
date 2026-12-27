@@ -9,6 +9,11 @@ Read AGENTS.md first. TDD, break-it-once, E2E once at the end, final review. Wri
 necessary: the register entries whose markers it removes, the unit tests, and its rows of item 4's table,
 so the unit suites are green at every commit. Item 4 is a list, not a commit.
 
+*Revision 4: item 5's end condition no longer waits for a paint entry. Revision 3 had added that, and only
+a new document pays for the wait (about 50 ms), so main and the branch were not measured alike. By that
+measure the branch missed the limit (49 to 81 ms over main in three pairs); by revision 2's, restored here,
+it is 0 to 31 ms over. The owner saw both results and accepted the switch, 2026-12-27.*
+
 *Revision 3: the minor notes of the second round (GLM and MiMo, both "yes").*
 
 *Revision 2: after the first review round (GLM and MiMo, both "no"). The import map's place and its keys,
@@ -224,9 +229,8 @@ carries the change.
 **What is measured.** On main a click patches the same document, so there is no new paint entry to read.
 The metric must exist on both designs: from the click (a capturing listener writes
 `performance.timeOrigin + performance.now()` to `sessionStorage`) to the second animation frame after the
-target's `h1` with the expected text is in the document, `location.pathname` is the target's and the
-document has a `first-contentful-paint` entry (on main the first page's, on this branch the new page's, so
-"painted" holds on both). An init script takes the end time, on the absolute clock; the test puts the
+target's `h1` with the expected text is in the document and `location.pathname` is the target's.
+A new document's `first-contentful-paint` is reported beside it, not waited for. An init script takes the end time, on the absolute clock; the test puts the
 expected path and heading into `sessionStorage` before the click. Two transitions, home → post and post → category, at
 1280 × 900 and 390 × 844; n = 9 after one discarded run, a new browser context each run; median.
 
