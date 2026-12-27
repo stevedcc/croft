@@ -32,9 +32,9 @@ on .NET 10 and before the output cache; item 5 measures again.
    uncounted. The gain was about 20 to 50 ms.
 2. **No cross-document view transition.** It cost 30 to 80 ms in the table above.
 3. **An import map on static documents (item 2)**, allowed by its SHA-256 hash in `script-src`. This is a
-   new source in the policy, so it is **the owner's decision: open until the owner confirms it.** It
-   allows one exact text, and it adds an integrity check to modules that have none today. If the owner
-   says no, item 2 is dropped and item 5's limit decides whether the brief goes ahead.
+   new source in the policy, so it was the owner's decision: **approved on 2026-12-27.** It allows one
+   exact text, and it adds an integrity check to modules that have none today. The approval covers this
+   hash on static documents and nothing else.
 
 **CSP impact, static documents (reading, not-found and error pages):** `script-src` loses
 `<origin>/_framework/` and gains one hash; `require-trusted-types-for 'script'` and
