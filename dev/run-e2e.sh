@@ -4,7 +4,7 @@
 # fixture pins itself to its worker's instance for its lifetime — tests/Croft.Web.E2E/
 # WebTest.cs), then stops exactly the instances it started, also on failure or Ctrl+C.
 #
-# Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [--published-css] [-- <dotnet test args>]
+# Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [--published-css] [--navigation-timing] [--web-dir FOLDER] [-- <dotnet test args>]
 #   --instances N       run N instances with N NUnit workers (default 3, chosen by
 #                       the 2026-10-10 item-4 measurements: N=1 229s, N=2 152s,
 #                       N=3 130s, N=4 135s suite wall; N=2 is >10% off the best)
@@ -38,6 +38,14 @@
 #                       (--instances is ignored), stops that instance's own Debug Web app to free its
 #                       port, and hands the test the environment start-local.sh gives the Web app, so
 #                       the test can run the published app there. No second or third pass.
+#   --navigation-timing run only the NavigationTiming category (brief 23a: the time from a click on a
+#                       link to the painted target page) against a Release publish of the Web app with
+#                       its output cache on. It starts one instance, stops that instance's Debug Web app
+#                       and serves the published one in its place (environment Production, so that
+#                       fingerprinted files are cacheable; anonymous pages only, so its sign-in
+#                       authority is an https address that is never called). No second or third pass.
+#   --web-dir FOLDER    with --navigation-timing: serve this already published folder instead of
+#                       publishing this tree (how another commit is measured with the same tests).
 #   -- ...              passed to `dotnet test` verbatim (e.g. --filter "...")
 #
 # Instances start sequentially on purpose: every start-local.sh invocation builds the
@@ -72,10 +80,12 @@ CSP_ENFORCED=0
 DEFAULT_BRANDING=0
 OUTPUT_CACHE=0
 PUBLISHED_CSS=0
+NAVIGATION_TIMING=0
+WEB_DIR=""
 BROWSER_NAME=""
 DOTNET_ARGS=()
 usage() {
-    echo "Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [--published-css] [-- <dotnet test args>]"
+    echo "Usage: dev/run-e2e.sh [--instances N] [--first-instance K] [--browser NAME] [--csp-enforced] [--default-branding] [--output-cache] [--published-css] [--navigation-timing] [--web-dir FOLDER] [-- <dotnet test args>]"
     echo "  --instances N       N isolated instances and N NUnit workers (default 3)"
     echo "  --first-instance K  start instances K..K+N-1 (default 1)"
     echo "  --browser NAME      chromium (default), firefox or webkit"
@@ -83,6 +93,8 @@ usage() {
     echo "  --default-branding  only the DefaultBranding category, on instances with no branding folder"
     echo "  --output-cache      only the OutputCache category, on instances with the page output cache on"
     echo "  --published-css     only the PublishedCss category, against a published Release Web app"
+    echo "  --navigation-timing only the NavigationTiming category, against a published Release Web app"
+    echo "  --web-dir FOLDER    with --navigation-timing: the published folder to serve"
     echo "  -- ...              passed to dotnet test verbatim"
 }
 while [ $# -gt 0 ]; do
@@ -94,6 +106,8 @@ while [ $# -gt 0 ]; do
         --default-branding) DEFAULT_BRANDING=1 ;;
         --output-cache) OUTPUT_CACHE=1 ;;
         --published-css) PUBLISHED_CSS=1 ;;
+        --navigation-timing) NAVIGATION_TIMING=1 ;;
+        --web-dir) shift; WEB_DIR="$(cd "${1:?--web-dir needs a folder}" && pwd)" ;;
         --) shift; DOTNET_ARGS=("$@"); break ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -120,7 +134,7 @@ fi
 # A plain run (no mode flag, no explicit dotnet test arguments) finishes with the default-branding
 # pass; any filtered or special run does not.
 SECOND_PASS=0
-if [ "$CSP_ENFORCED" -eq 0 ] && [ "$DEFAULT_BRANDING" -eq 0 ] && [ "$OUTPUT_CACHE" -eq 0 ] && [ "$PUBLISHED_CSS" -eq 0 ] && [ "${#DOTNET_ARGS[@]}" -eq 0 ] \
+if [ "$CSP_ENFORCED" -eq 0 ] && [ "$DEFAULT_BRANDING" -eq 0 ] && [ "$OUTPUT_CACHE" -eq 0 ] && [ "$PUBLISHED_CSS" -eq 0 ] && [ "$NAVIGATION_TIMING" -eq 0 ] && [ "${#DOTNET_ARGS[@]}" -eq 0 ] \
     && { [ -z "$BROWSER_NAME" ] || [ "$BROWSER_NAME" = chromium ]; }; then
     SECOND_PASS=1
 fi
@@ -156,6 +170,16 @@ if [ "$PUBLISHED_CSS" -eq 1 ]; then
     fi
 else
     unset E2E_PUBLISHED_CSS
+fi
+if [ "$NAVIGATION_TIMING" -eq 1 ]; then
+    INSTANCES=1
+    export E2E_NAVIGATION_TIMING="${WEB_DIR:-this tree}"
+    if [ "${#DOTNET_ARGS[@]}" -eq 0 ]; then
+        DOTNET_ARGS=(--filter "Category=NavigationTiming")
+    fi
+else
+    unset E2E_NAVIGATION_TIMING
+    [ -z "$WEB_DIR" ] || { echo "--web-dir only goes with --navigation-timing" >&2; exit 2; }
 fi
 positive_int() {
     case "$1" in ''|*[!0-9]*|0) return 1 ;; esac
@@ -372,8 +396,8 @@ if [ -f "$ROOT/.env" ]; then
     done < "$ROOT/.env"
 fi
 
-if [ "$PUBLISHED_CSS" -eq 1 ]; then
-    # The test runs the published Web app on this instance's Web port, in the place of the Debug
+if [ "$PUBLISHED_CSS" -eq 1 ] || [ "$NAVIGATION_TIMING" -eq 1 ]; then
+    # The test (or, for --navigation-timing, this script) runs the published Web app on this instance's Web port, in the place of the Debug
     # one: stop that one (only it, by its PID file) and pass on what start-local.sh gave it.
     instance_params e2e "$FIRST_INSTANCE"
     kill "$(cat "$INSTANCE_WEB_PID")"
@@ -398,6 +422,32 @@ if [ "$PUBLISHED_CSS" -eq 1 ]; then
     set +a
 fi
 
+if [ "$NAVIGATION_TIMING" -eq 1 ]; then
+    if [ -z "$WEB_DIR" ]; then
+        WEB_DIR="$ROOT/tests/Croft.Web.E2E/bin/navigation-web"
+        rm -rf "$WEB_DIR"
+        dotnet publish src/Croft.Web -c Release -o "$WEB_DIR" --disable-build-servers -m:2
+    fi
+    # Its PID goes where the Debug app's was, so the cleanup stops it with the instance. The output
+    # cache holds a page for an hour: a run must not meet a miss half way through.
+    (
+        cd "$WEB_DIR"
+        ASPNETCORE_ENVIRONMENT=Production \
+        Oidc__Authority=https://localhost:9/unused \
+        Croft__Web__OutputCache__Duration=01:00:00 \
+            exec dotnet Croft.Web.dll --urls "http://localhost:$INSTANCE_WEB_PORT" >"$INSTANCE_WEB_LOG" 2>&1
+    ) &
+    echo $! >"$INSTANCE_WEB_PID"
+    for _ in {1..120}; do
+        curl -sf "http://localhost:$INSTANCE_WEB_PORT/health/ready" >/dev/null && break
+        sleep 1
+    done
+    if ! curl -sf "http://localhost:$INSTANCE_WEB_PORT/health/ready" >/dev/null; then
+        echo "The published Web app did not become ready; see $INSTANCE_WEB_LOG" >&2
+        exit 1
+    fi
+fi
+
 echo ""
 echo "Running E2E suite: $INSTANCES instances ($FIRST_INSTANCE..$LAST_INSTANCE), $INSTANCES NUnit workers ..."
 SECONDS=0
@@ -408,6 +458,7 @@ LOG_MODE=""
 [ "$DEFAULT_BRANDING" -eq 1 ] && LOG_MODE="-default-branding"
 [ "$OUTPUT_CACHE" -eq 1 ] && LOG_MODE="-output-cache"
 [ "$PUBLISHED_CSS" -eq 1 ] && LOG_MODE="-published-css"
+[ "$NAVIGATION_TIMING" -eq 1 ] && LOG_MODE="-navigation-timing"
 RUN_LOG="/tmp/blog-e2e-run-${FIRST_INSTANCE}-${LAST_INSTANCE}${LOG_MODE}.log"
 set +e
 dotnet test tests/Croft.Web.E2E --no-build "${DOTNET_ARGS[@]}" -- "NUnit.NumberOfTestWorkers=$INSTANCES" 2>&1 | tee "$RUN_LOG"
