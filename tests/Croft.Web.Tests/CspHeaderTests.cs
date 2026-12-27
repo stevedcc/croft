@@ -34,15 +34,19 @@ public class CspHeaderTests
     // nothing renders). style-src-elem carries no hash: a reading page renders no MudThemeProvider
     // and so no inline style block (10c item 1; the interactive documents' hashes are
     // MudThemeStyleCspTests' assertion).
-    private static Task<string> BasePolicyAsync(WebApplicationFactory<Program> factory) =>
-        Task.FromResult(
-            $"default-src 'none'; script-src {ThemeScriptSource} https://example.com/_framework/ " +
+    private static async Task<string> BasePolicyAsync(WebApplicationFactory<Program> factory)
+    {
+        using var client = factory.CreateClient();
+        var importMapSource = CspSnapshots.ImportMapSource(await client.GetStringAsync("/"));
+        return
+            $"default-src 'none'; script-src {ThemeScriptSource} {importMapSource} https://example.com/_framework/ " +
             "https://example.com/js/ https://example.com/lib/; style-src 'self'; " +
             "style-src-elem 'self'; " +
             "style-src-attr 'none'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
             "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; " +
             "frame-ancestors 'none'; frame-src 'none'; worker-src 'none'; " +
-            "report-uri /csp-report; report-to csp");
+            "report-uri /csp-report; report-to csp";
+    }
 
     // In report-only mode the whole policy is report-only already, so the reading pages'
     // Trusted Types directives (10c item 4) join the one header, before the report endpoints.

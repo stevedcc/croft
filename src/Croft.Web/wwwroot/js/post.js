@@ -17,11 +17,13 @@ import css from '../lib/highlightjs/languages/css.min.js';
 
 // The highlight theme ships with the module: it is requested only where a post body is rendered
 // (PostBody/Post import this module per page), never app-wide. Without JavaScript the classes it
-// colours are never added, so nothing changes for the no-JS render.
+// colours are never added, so nothing changes for the no-JS render. PostBody names the
+// fingerprinted (immutably cached) URL; the plain one is the fallback.
 if (!document.querySelector('link[data-highlight-theme]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = 'css/highlight-theme.css';
+    link.href = document.querySelector('[data-highlight-theme-href]')?.dataset.highlightThemeHref
+        ?? 'css/highlight-theme.css';
     link.dataset.highlightTheme = 'true';
     document.head.appendChild(link);
 }

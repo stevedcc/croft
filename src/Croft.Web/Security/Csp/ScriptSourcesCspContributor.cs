@@ -13,9 +13,10 @@ namespace Croft.Web.Security.Csp;
 /// the 10c item 0 commit): a script runs only if the document names the directory it is served from,
 /// absolute with the site's origin, or is the one inline script, allowed by its hash.
 /// <list type="bullet">
-/// <item>A static reading page: the theme bootstrap's hash, <c>/_framework/</c> (blazor.web.js),
+/// <item>A static reading page: the theme bootstrap's hash, the import map's hash
+/// (<see cref="ScriptImportMap"/>), <c>/_framework/</c> (blazor.web.js),
 /// <c>/js/</c> (the page scripts and the modules they import) and <c>/lib/</c> (highlight.js).</item>
-/// <item>An interactive document: the same, plus <c>/_content/MudBlazor/</c> and
+/// <item>An interactive document: the same without the import map, plus <c>/_content/MudBlazor/</c> and
 /// <c>/Components/Layout/</c> (the reconnect modal's module script).</item>
 /// <item>The sign-out interstitial (not a Razor page): exactly <c>/js/logout.js</c>.</item>
 /// <item>Anything else keeps the base policy's <c>script-src 'none'</c>.</item>
@@ -26,15 +27,16 @@ namespace Croft.Web.Security.Csp;
 /// on the request, so the policy of a document kind is the same on every request and a cached
 /// response stays valid; nonces would not allow that and are not used.
 /// </summary>
-public sealed class ScriptSourcesCspContributor(IOptions<BlogOptions> blogOptions) : IDocumentCspContributor
+public sealed class ScriptSourcesCspContributor(IOptions<BlogOptions> blogOptions, ScriptImportMap importMap) : IDocumentCspContributor
 {
-    private static readonly string ThemeBootstrapSource =
-        $"'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(ThemeBootstrapScript.Text)))}'";
+    private static readonly string ThemeBootstrapSource = HashSource(ThemeBootstrapScript.Text);
 
     private static readonly string[] StaticDirectories = ["/_framework/", "/js/", "/lib/"];
     private static readonly string[] InteractiveDirectories = ["/_content/MudBlazor/", "/Components/Layout/"];
 
     private readonly string? _configuredOrigin = OriginOf(blogOptions.Value.BaseUrl);
+
+    private readonly Lazy<string> _importMapSource = new(() => HashSource(importMap.Text));
 
     public void Contribute(HttpContext context, CspPolicy policy, CspPolicy reportOnlyPolicy, CspDocumentKind kind)
     {
@@ -44,7 +46,7 @@ public sealed class ScriptSourcesCspContributor(IOptions<BlogOptions> blogOption
         switch (kind)
         {
             case CspDocumentKind.Static:
-                policy.Add("script-src", [ThemeBootstrapSource, .. StaticDirectories.Select(path => origin + path)]);
+                policy.Add("script-src", [ThemeBootstrapSource, _importMapSource.Value, .. StaticDirectories.Select(path => origin + path)]);
                 break;
             case CspDocumentKind.Interactive:
                 policy.Add("script-src", [ThemeBootstrapSource,
@@ -77,6 +79,9 @@ public sealed class ScriptSourcesCspContributor(IOptions<BlogOptions> blogOption
 
         return _configuredOrigin is null ? $"{uses}@{context.Request.Scheme}://{context.Request.Host}" : uses;
     }
+
+    private static string HashSource(string text) =>
+        $"'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(text)))}'";
 
     private static string? OriginOf(string baseUrl) =>
         Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : null;

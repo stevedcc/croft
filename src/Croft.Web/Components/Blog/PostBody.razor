@@ -7,7 +7,7 @@
    with the TOC, so this component takes that result rather than re-parsing. Highlight.js is
    re-run after every render (spec §5.4 "re-run after each interactive render") and images get
    their caption from the Markdown title (spec §5.4 content styling) — both in wwwroot/js/post.js. *@
-<div class="markdown-body" @ref="_body">
+<div class="markdown-body" data-highlight-theme-href="@Assets["css/highlight-theme.css"]" @ref="_body">
     @((MarkupString)Markdown.Html)
 </div>
 

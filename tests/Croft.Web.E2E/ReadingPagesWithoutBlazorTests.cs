@@ -116,6 +116,35 @@ public class ReadingPagesWithoutBlazorTests : StaticReadingTest
         await Expect(page.Locator(".theme-switch .label")).ToHaveTextAsync("Theme: Dark");
     }
 
+    /// <summary>Brief 23a item 2: the import map sends the modules' plain paths to their
+    /// fingerprinted ones, so a later page load revalidates nothing.</summary>
+    [Test]
+    public async Task APostWithCode_RequestsItsModulesAndTheHighlightTheme_OnlyByFingerprintedUrl()
+    {
+        await EnsureFixturesAsync();
+        using var requests = EventLog.RequestUrls(Page);
+        using var errors = EventLog.ConsoleTexts(Page, "error");
+
+        await Page.GotoAsync($"{BaseUrl}/post/{_postSlug}");
+        await WaitForInteractiveAsync(Page);
+        await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        await Expect(Page.Locator(".markdown-body pre code.hljs span.hljs-keyword").First).ToBeAttachedAsync();
+        await Page.WaitForFunctionAsync("() => document.querySelector('link[data-highlight-theme]')?.sheet != null");
+        requests.Stop();
+        errors.Stop();
+
+        var paths = requests.Snapshot().Select(url => new Uri(url).AbsolutePath)
+            .Where(path => path.StartsWith("/js/shell", StringComparison.Ordinal) || path.StartsWith("/js/post", StringComparison.Ordinal)
+                || path.StartsWith("/lib/highlightjs/", StringComparison.Ordinal) || path.Contains("highlight-theme", StringComparison.Ordinal))
+            .ToList();
+        Assert.That(paths, Has.All.Match(@"\.[a-z0-9]{10}\.(js|css)$"), "every one of them by its fingerprinted name");
+        Assert.That(paths.Count(path => path.StartsWith("/js/shell.", StringComparison.Ordinal)), Is.EqualTo(1), "shell.js is fetched once");
+        Assert.That(paths.Count(path => path.StartsWith("/js/post.", StringComparison.Ordinal)), Is.EqualTo(1));
+        Assert.That(paths.Count(path => path.StartsWith("/lib/highlightjs/", StringComparison.Ordinal)), Is.EqualTo(10), "the core and nine languages");
+        Assert.That(paths.Count(path => path.StartsWith("/css/highlight-theme.", StringComparison.Ordinal)), Is.EqualTo(1));
+        Assert.That(errors.Snapshot(), Is.Empty);
+    }
+
     private async Task EnsureFixturesAsync()
     {
         if (_dataReady)
