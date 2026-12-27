@@ -64,9 +64,9 @@
         <ReconnectModal />
         @* END WORKAROUND(W-002) *@
     }
-    <script src="@Assets["_framework/blazor.web.js"]" integrity="@Integrity.Of(Assets["_framework/blazor.web.js"])"></script>
     @if (PageRenderMode is not null)
     {
+        <script src="@Assets["_framework/blazor.web.js"]" integrity="@Integrity.Of(Assets["_framework/blazor.web.js"])"></script>
         <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]" integrity="@Integrity.Of(Assets["_content/MudBlazor/MudBlazor.min.js"])"></script>
         <script src="@Assets["js/editor.js"]" integrity="@Integrity.Of(Assets["js/editor.js"])"></script>
         @* js/draft-backup.js watches the editor's inputs and keeps the local draft backup (D3's
@@ -74,9 +74,9 @@
            so a circuit that dies mid-typing still has the module listening. *@
         <script src="@Assets["js/draft-backup.js"]" integrity="@Integrity.Of(Assets["js/draft-backup.js"])"></script>
     }
-    @* The reading pages are static SSR: this module starts their JavaScript (shell, theme switch,
-       post scripts) on load and after every enhanced navigation. It does nothing on interactive
-       pages. *@
+    @* The reading pages are static SSR and load no blazor.web.js: this module starts their
+       JavaScript (shell, theme switch, post scripts) once for each document. It does nothing on
+       interactive pages. *@
     <script type="module" src="@Assets["js/static-glue.js"]" integrity="@Integrity.Of(Assets["js/static-glue.js"])"></script>
     @* js/post.js (highlight.js + the highlight theme) is not loaded here: static-glue.js imports it on
        a static page that renders a post body, PostBody on an interactive one, so the list pages

@@ -32,12 +32,15 @@ public class FirstVisitMeasurementTests : FirstVisitTest
     // blazor.web.js is 245,494 bytes instead of 200,645, and a Debug build (what the suite runs)
     // now sends it as an effectively uncompressed gzip stream (245,562 bytes; .NET 10: 55,644).
     // Brief 14c's figures were home 349,885 / 349,883 and post 492,176 / 492,177.
+    // Brief 23a re-measured the totals the same way (alone on a fresh instance): a reading page loads no blazor.web.js any
+    // more. Home without image bytes was 440,000 / 440,002 before and is 194,476 / 194,474; the post was 520,409 / 520,396
+    // and is 267,485 / 267,488. The fonts are unchanged.
     private static readonly Dictionary<(string Page, int Width), After> Measured = new()
     {
-        [("home", 1440)] = new(440_000, 147_824, 5),
-        [("home", 390)] = new(440_002, 147_824, 5),
-        [("post", 1440)] = new(520_409, 183_444, 6),
-        [("post", 390)] = new(520_396, 183_444, 6),
+        [("home", 1440)] = new(194_476, 147_824, 5),
+        [("home", 390)] = new(194_474, 147_824, 5),
+        [("post", 1440)] = new(267_485, 183_444, 6),
+        [("post", 390)] = new(267_488, 183_444, 6),
     };
 
     private const long FiveKilobytes = 5 * 1024;

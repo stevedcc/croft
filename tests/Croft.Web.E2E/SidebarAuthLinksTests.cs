@@ -4,8 +4,8 @@ namespace Croft.Web.E2E;
 
 /// <summary>
 /// The sidebar's "Log in" and "Log out" links target the server's /login and /logout endpoints
-/// (MapGet in Program.cs), not Blazor routes: without Blazor's enhanced-navigation opt-out the
-/// router swallows the click and renders the not-found page. The test drives the full round trip
+/// (MapGet in Program.cs), not Blazor routes: without Blazor's enhanced-navigation opt-out an
+/// interactive page's router swallows the click and renders the not-found page. The test drives the full round trip
 /// by clicking the sidebar links and asserts the outcomes: the mock IdP's login page appears, the
 /// admin section appears after signing in as admin, and logout ends at the blog's home page
 /// logged out, with the browser's end-session request carrying the ID token as id_token_hint.

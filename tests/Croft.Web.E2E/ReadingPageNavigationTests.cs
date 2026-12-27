@@ -3,10 +3,10 @@ using System.Text.Json;
 namespace Croft.Web.E2E;
 
 /// <summary>
-/// Navigating between reading pages by link click shows the right content and is an enhanced
-/// navigation (no full document load). The reading pages are static SSR since brief 09f: each
-/// navigation fetches the new page's HTML, there is no persisted state to restore and no circuit.
-/// (Brief 09c wrote these tests for the [PersistentState] handoff, which these pages no longer use.)
+/// Navigating between reading pages by link click shows the right content and loads a new
+/// document. The reading pages are static SSR since brief 09f and load no blazor.web.js since
+/// brief 23a. (Brief 09c wrote these tests for the [PersistentState] handoff, which these pages
+/// no longer use.)
 /// </summary>
 [Parallelizable(ParallelScope.Fixtures)]
 public class ReadingPageNavigationTests : WebTest
@@ -26,17 +26,16 @@ public class ReadingPageNavigationTests : WebTest
     private static string _categoryBSlug = string.Empty;
 
     [Test]
-    public async Task PostNavigation_ClientSide_ShowsCorrectContent()
+    public async Task PostNavigation_ByLink_ShowsCorrectContent()
     {
-        // Brief 09c I-5: post A full page load → wait for circuit → click link to post B
-        // → verify client-side navigation, B's title and body show, no full document load
+        // Brief 09c I-5: post A → click the link to post B → B's title and body show, in a new document
         await EnsureFixturesAsync();
         await Page.SetViewportSizeAsync(1440, 900);
 
         // Full page load of post A
         await Page.GotoAsync($"{BaseUrl}/post/{_postASlug}");
 
-        // Wait for interactive circuit (scroll-spy initialization indicates interactive mode)
+        // Wait for the page's scripts (the scroll spy has marked an entry)
         await Expect(Page.Locator(".post-rail .toc__link[aria-current='true']"))
             .ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = 10000 });
 
@@ -46,21 +45,20 @@ public class ReadingPageNavigationTests : WebTest
         await Expect(Page.Locator(".markdown-body"))
             .ToContainTextAsync($"This is the intro for Post A {RunId}");
 
-        // Set marker to detect full page load
+        // Set marker to tell the documents apart
         await Page.EvaluateAsync("() => { window.__navigationMarker = 'post-a-loaded'; }");
 
-        // Click the link to post B (client-side navigation)
+        // Click the link to post B
         await Page.Locator(".markdown-body a[href$='/" + _postBSlug + "']").ClickAsync();
 
         // Wait for URL to change to post B
         await Page.WaitForURLAsync(url => url.EndsWith($"/post/{_postBSlug}"), new PageWaitForURLOptions { Timeout = 10000 });
 
-        // Verify no full page load occurred (marker should still be present)
-        var markerValue = await Page.EvaluateAsync<string?>("() => window.__navigationMarker");
-        Assert.That(markerValue, Is.EqualTo("post-a-loaded"),
-            "Full page load detected - client-side navigation did not occur");
+        // A new document was loaded (the marker is gone)
+        var markerValue = await Page.EvaluateAsync<string?>("() => window.__navigationMarker ?? null");
+        Assert.That(markerValue, Is.Null, "the link must load a new document");
 
-        // Wait for interactive circuit on post B
+        // Wait for the page's scripts on post B
         await Expect(Page.Locator(".post-rail .toc__link[aria-current='true']"))
             .ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = 10000 });
 
@@ -76,17 +74,16 @@ public class ReadingPageNavigationTests : WebTest
     }
 
     [Test]
-    public async Task CategoryNavigation_ClientSide_ShowsCorrectContent()
+    public async Task CategoryNavigation_ByLink_ShowsCorrectContent()
     {
-        // Brief 09c I-5: category A full page load → wait for circuit → click link to category B
-        // → verify client-side navigation, correct posts display, no full document load
+        // Brief 09c I-5: category A → click the link to category B → its posts display, in a new document
         await EnsureFixturesAsync();
         await Page.SetViewportSizeAsync(1440, 900);
 
         // Full page load of category A
         await Page.GotoAsync($"{BaseUrl}/category/{_categoryASlug}");
 
-        // Wait for interactive mode (wait for a post card link to be clickable)
+        // Wait for a post card link to be shown
         await Expect(Page.Locator(".post-list a").First)
             .ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 10000 });
 
@@ -94,21 +91,20 @@ public class ReadingPageNavigationTests : WebTest
         await Expect(Page.Locator(".post-list"))
             .ToContainTextAsync(PostATitle);
 
-        // Set marker to detect full page load
+        // Set marker to tell the documents apart
         await Page.EvaluateAsync("() => { window.__navigationMarker = 'category-a-loaded'; }");
 
-        // Click category B link in sidebar (client-side navigation)
+        // Click category B link in sidebar
         await Page.Locator($"#sidebar-nav a[href='/category/{_categoryBSlug}']").ClickAsync();
 
         // Wait for URL to change to category B
         await Page.WaitForURLAsync(url => url.EndsWith($"/category/{_categoryBSlug}"), new PageWaitForURLOptions { Timeout = 10000 });
 
-        // Verify no full page load occurred (marker should still be present)
-        var markerValue = await Page.EvaluateAsync<string?>("() => window.__navigationMarker");
-        Assert.That(markerValue, Is.EqualTo("category-a-loaded"),
-            "Full page load detected - client-side navigation did not occur");
+        // A new document was loaded (the marker is gone)
+        var markerValue = await Page.EvaluateAsync<string?>("() => window.__navigationMarker ?? null");
+        Assert.That(markerValue, Is.Null, "the link must load a new document");
 
-        // Wait for interactive mode on category B
+        // Wait for category B's list
         await Expect(Page.Locator(".post-list a").First)
             .ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 10000 });
 
@@ -158,7 +154,7 @@ Content for first section of post B.
 Content for second section of post B.";
             _postBSlug = await PublishPostAsync(PostBTitle, postBBody, categoryName: CategoryBName);
 
-            // Create post A with a Markdown link to post B (for client-side navigation test)
+            // Create post A with a Markdown link to post B (for the link navigation test)
             var postABody = $@"# Introduction
 
 This is the intro for Post A {RunId}.

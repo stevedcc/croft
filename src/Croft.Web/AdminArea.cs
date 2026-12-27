@@ -22,7 +22,8 @@ public static class AdminArea
     /// <c>data-enhance-nav="false"</c> (Blazor's enhanced navigation skips it) and
     /// <c>target="_top"</c> (the interactive router skips links whose target is not _self) —
     /// together they make the browser load the target as a fresh document with its own policy.
-    /// Links inside one area get no attributes and keep enhanced navigation.</summary>
+    /// Links inside one area get no attributes: a staff document patches them in with enhanced
+    /// navigation, and a reading page, which loads no blazor.web.js, loads them like any link.</summary>
     public static IReadOnlyDictionary<string, object?> LinkAttributes(bool inAdminArea, string href) =>
         ContainsPath(PathOf(href)) != inAdminArea ? FullLoad : Enhanced;
 

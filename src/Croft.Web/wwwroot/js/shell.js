@@ -66,11 +66,9 @@ export function init(markInteractive = true) {
     // END WORKAROUND(W-003)
 }
 
-// Puts the saved theme and sidebar state back on the <html> element, the way the inline theme
-// bootstrap in the document head does on a full load. An enhanced navigation patches <html>
-// from the server's markup, which knows neither (they are set by script), so the static reading
-// pages call this after every one.
-// WORKAROUND(W-004, Blazor): enhanced navigation resets <html> attributes and classes to the server's copy
+// Puts the saved theme and sidebar state on the <html> element, the way the inline theme
+// bootstrap in the document head does on a full load. The static reading pages call it when they
+// start, and again when the browser restores a document from its back/forward cache.
 export function restoreSavedState() {
     const mode = currentMode();
     if (mode === "system") {
@@ -87,7 +85,6 @@ export function restoreSavedState() {
     }
     document.documentElement.classList.toggle("sidebar-collapsed", collapsed);
 }
-// END WORKAROUND(W-004)
 
 export function toggleNav(toggle) {
     if (document.documentElement.classList.contains("nav-open")) {

@@ -1,9 +1,7 @@
 // Starts the reading pages' JavaScript without a Blazor circuit. The reading pages are static SSR
 // (App.razor marks the document data-render="static"), so nothing runs their OnAfterRenderAsync:
-// shell.js and post.js, which interactive pages start over JS interop, are started here — on
-// the first load and after every enhanced navigation (Blazor's `enhancedload`), because an
-// enhanced navigation swaps the page's DOM without loading a new document. Every start is
-// idempotent or tears the previous one down first, so repeated navigations never stack listeners.
+// shell.js and post.js, which interactive pages start over JS interop, are started here, once
+// for each document (a static document loads no blazor.web.js, so every link loads a new one).
 // The theme switch is a Blazor @onclick on interactive pages; on static pages this module
 // handles its click instead. On interactive pages (admin, editor) the module does nothing.
 import * as shell from "./shell.js";
@@ -19,9 +17,14 @@ if (root.dataset.render === "static") {
         }
     });
 
-    // WORKAROUND(W-087, Blazor): an enhanced navigation swaps the DOM without loading a new document, so the page scripts are started again on enhancedload
-    window.Blazor?.addEventListener("enhancedload", boot);
-    // END WORKAROUND(W-087)
+    // A document restored from the back/forward cache has the theme and sidebar state it had when
+    // it was left, which may no longer be the saved one. Only those two are put back: running boot
+    // again would stack listeners, and the rest of the page is restored as it was left.
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            showSavedState();
+        }
+    });
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", boot);
     } else {
@@ -30,20 +33,11 @@ if (root.dataset.render === "static") {
 }
 
 // The page's JavaScript is ready once this has run: data-interactive="on" is the signal the
-// end-to-end tests wait for (shell.init marks it itself only on interactive pages). It is
-// cleared first so that after an enhanced navigation it means this page, not the previous one.
+// end-to-end tests wait for (shell.init marks it itself only on interactive pages).
 async function boot() {
-    delete root.dataset.interactive;
     try {
         shell.init(false);
-        // WORKAROUND(W-004, Blazor): enhanced navigation patches <html> and the theme switch back to the server's copy: restore the saved state and re-sync the switch
-        shell.restoreSavedState();
-        showThemeMode(shell.currentMode());
-        // END WORKAROUND(W-004)
-
-        // WORKAROUND(W-085, Blazor): enhanced navigation disposes no component, so the previous post's scroll listeners stay until torn down here, before anything of the new page can fail
-        window.blogPost?.teardownPost();
-        // END WORKAROUND(W-085)
+        showSavedState();
 
         if (document.querySelector(".markdown-body")) {
             await import("./post.js");
@@ -64,6 +58,11 @@ async function boot() {
     } finally {
         root.dataset.interactive = "on";
     }
+}
+
+function showSavedState() {
+    shell.restoreSavedState();
+    showThemeMode(shell.currentMode());
 }
 
 // WORKAROUND(W-086, Blazor): a static page has no circuit to re-render the theme switch, so script writes its data-mode, title and label

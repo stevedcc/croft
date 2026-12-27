@@ -39,8 +39,8 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        // Loaded from OnParametersSet — not OnInitialized — because Blazor reuses the page
-        // instance when only the route parameter changes, exactly like Post.razor.
+        // Loaded from OnParametersSet and keyed on what the URL supplies, so a repeated parameter
+        // set never loads twice.
         var key = Slug;
 
         if (key == _loadedKey)

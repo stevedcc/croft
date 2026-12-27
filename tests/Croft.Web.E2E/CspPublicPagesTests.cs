@@ -7,7 +7,7 @@ namespace Croft.Web.E2E;
 /// (<c>default-src 'none'</c> with every directive written out), measured in whichever engine the
 /// run selects (<c>BROWSER=chromium|firefox|webkit</c>; dev/run-e2e.sh --browser). Every document
 /// kind an anonymous visitor can open loads with ZERO CSP violations: the seven reading pages and
-/// their not-found documents, enhanced navigation between them, the
+/// their not-found documents, the links between them, the
 /// fonts, the icons and the manifest, and the static not-found page, which opens no circuit. Fixtures go through the API, not the sign-in UI,
 /// because WebKit cannot sign in over http://localhost (its OIDC correlation cookie is Secure);
 /// the staff documents are measured by <see cref="CspTests"/>, which skips WebKit for that reason.
@@ -91,7 +91,7 @@ public class CspPublicPagesTests : StaticReadingTest
     }
 
     [Test]
-    public async Task EnhancedNavigation_BetweenReadingPages_ZeroViolations()
+    public async Task LinkNavigation_BetweenReadingPages_ZeroViolations()
     {
         await EnsureFixturesAsync();
         var probe = await CspViolationProbe.AttachAsync(Page);
@@ -100,23 +100,26 @@ public class CspPublicPagesTests : StaticReadingTest
         await Page.GotoAsync(BaseUrl);
         await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
         await WaitForInteractiveAsync(Page);
-        await Page.EvaluateAsync("() => { window.__cspNavMarker = 'same document'; }");
+        await Page.EvaluateAsync("() => { window.__cspNavMarker = 'home document'; }");
 
-        await probe.StepAsync("enhanced navigation to a post");
+        await probe.StepAsync("link to a post");
         await Page.Locator($"a.post-card__link[href='/post/{_bannerSlug}'], a[href='/post/{_bannerSlug}']").First.ClickAsync();
         await Page.WaitForURLAsync(url => url.EndsWith($"/post/{_bannerSlug}"));
         await WaitForInteractiveAsync(Page);
         await Expect(Page.Locator("pre code.hljs").First).ToBeAttachedAsync();
+        Assert.That(await Page.EvaluateAsync<string?>("() => window.__cspNavMarker ?? null"), Is.Null,
+            "the post link must load a new document");
+        await Page.EvaluateAsync("() => { window.__cspNavMarker = 'post document'; }");
 
-        await probe.StepAsync("enhanced navigation to a category");
+        await probe.StepAsync("link to a category");
         await Page.Locator("#sidebar-nav a[href^='/category/']").First.ClickAsync();
         await Page.WaitForURLAsync(url => url.Contains("/category/"));
         await WaitForInteractiveAsync(Page);
         await Expect(Page.Locator(".post-card").First).ToBeVisibleAsync();
 
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__cspNavMarker ?? null"), Is.EqualTo("same document"),
-            "the navigations must have been enhanced (one document), the path the policy has to carry");
-        await AssertZeroViolationsAsync(probe, $"enhanced navigation in {Engine}");
+        Assert.That(await Page.EvaluateAsync<string?>("() => window.__cspNavMarker ?? null"), Is.Null,
+            "the category link must load a new document");
+        await AssertZeroViolationsAsync(probe, $"link navigation in {Engine}");
     }
 
     [Test]

@@ -17,10 +17,9 @@
    field, the floating label and the adornment are drawn by that stylesheet; the label floats on
    :focus-within and, once the field holds text, on :has() (placeholder is a single space, so
    :placeholder-shown is false as soon as anything is typed). *@
-@* WORKAROUND(W-006, Blazor): data-enhance makes the search GET form an enhanced navigation; without it a GET form is a full page load *@
 @* The page is static SSR (no circuit), so the search is a plain GET form: Enter and the button
    submit it to /search?q=…, which OnParametersSetAsync reads. *@
-<form method="get" action="/search" role="search" data-enhance>
+<form method="get" action="/search" role="search">
 <div class="search-field">
     <div class="search-field__box">
         <input id="search-field" class="search-field__input"
@@ -39,7 +38,6 @@
     <label class="search-field__label" for="search-field">Search</label>
 </div>
 </form>
-@* END WORKAROUND(W-006) *@
 
 @if (_searched)
 {
@@ -63,11 +61,10 @@
     private PagedResult<PostSummaryDto>? _result;
     private string? _loadedKey;
 
-    // WORKAROUND(W-023, Blazor): a submit or pager click changes only the query string, and Blazor re-runs the parameter lifecycle only when a supplied parameter changes
-    // q and ?page=N as supplied query parameters on purpose: a search submit or a pager click
-    // changes only the query string, and Blazor re-runs this page's parameter lifecycle only when
-    // a parameter value changes — without this the results never reloaded (caught by the paging
-    // E2E). Absent q (plain /search) stays null; /search?q= supplies the empty string.
+    // WORKAROUND(W-023, Blazor): Blazor re-runs the parameter lifecycle only when a supplied parameter changes, so q and page are supplied
+    // q and ?page=N as supplied query parameters on purpose: a re-render with another query string
+    // reloads the results only when a parameter value changes. Absent q (plain /search) stays null;
+    // /search?q= supplies the empty string.
     [SupplyParameterFromQuery(Name = "q")]
     public string? SearchTerm { get; set; }
 
@@ -100,8 +97,8 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        // Loaded from OnParametersSet — not OnInitialized — because Blazor reuses the page
-        // instance when the query string changes (?q= submits and ?page=N links land here).
+        // Loaded from OnParametersSet and keyed on what the URL supplies, so a repeated parameter
+        // set never loads twice.
         var searched = SearchTerm is not null;
         var q = SearchTerm ?? string.Empty;
         var page = PageQuery.ReadPageNumber(new Uri(Navigation.Uri).Query);

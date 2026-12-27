@@ -76,7 +76,7 @@ public class SearchPageTests : BlogBunitContext
         form.GetAttribute("method").Should().Be("get");
         form.GetAttribute("action").Should().Be("/search");
         form.GetAttribute("role").Should().Be("search");
-        form.HasAttribute("data-enhance").Should().BeTrue("Blazor submits a GET form as an enhanced navigation only with data-enhance");
+        form.HasAttribute("data-enhance").Should().BeFalse("a reading page loads no blazor.web.js: the form is a plain GET form");
         form.QuerySelector("input[type='search']")!.GetAttribute("name").Should().Be("q",
             "the field's name is the query parameter the server reads");
         cut.Find("button[aria-label='Search']").GetAttribute("type").Should().Be("submit",

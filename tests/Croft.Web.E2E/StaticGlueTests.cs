@@ -1,12 +1,12 @@
 namespace Croft.Web.E2E;
 
 /// <summary>
-/// Brief 09f item 2: the reading pages' JavaScript starts without a circuit — on the first load
-/// and after every enhanced navigation (static-glue.js): the theme switch cycles and its label
+/// Brief 09f item 2: the reading pages' JavaScript starts without a circuit, once for each
+/// document (static-glue.js): the theme switch cycles and its label
 /// follows, the sidebar collapses, the phone menu opens and closes, the scroll spy marks exactly
 /// one link in the rail and one in the outline panel, the phone outline follows the scrolling,
 /// expands on tap and jumps and closes on a link, code blocks are highlighted. After five
-/// round trips between two long posts (enhanced navigation, the window marker survives) the same
+/// round trips between two long posts (each a new document) the same
 /// checks pass and one scroll fires the spy's handler exactly once (a test-only wrapper around
 /// <c>addEventListener</c>, installed from here, counts the calls by the handler's name).
 /// Each test publishes its own run-keyed pair of posts that share their tags, so each post's
@@ -90,7 +90,7 @@ public class StaticGlueTests : StaticReadingTest
     }
 
     [Test]
-    public async Task ThemeSwitch_TheVisibleIconFollowsTheMode_OnFirstLoad_AndAfterAnEnhancedNavigation()
+    public async Task ThemeSwitch_TheVisibleIconFollowsTheMode_OnFirstLoad_AndAfterFollowingALink()
     {
         await EnsureFixturesAsync();
         await using var context = await NewDesktopContextAsync();
@@ -100,11 +100,11 @@ public class StaticGlueTests : StaticReadingTest
 
         await AssertIconCycleAsync(page);
 
-        // The same cycle on the page an enhanced navigation lands on (the server renders the
-        // button in its "System" state again; the script must put the icon right).
+        // The same cycle on the page a link leads to (the server renders the button in its
+        // "System" state; the script must put the icon right).
         await NavigateByRelatedCardAsync(page, _postB, _titleB);
-        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "the navigation must be an enhanced one.");
+        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker ?? null"), Is.Null,
+            "the link must load a new document.");
         await AssertIconCycleAsync(page);
     }
 
@@ -167,7 +167,7 @@ public class StaticGlueTests : StaticReadingTest
 
     [TestCase(1440, 900)]
     [TestCase(390, 844)]
-    public async Task AfterFiveEnhancedRoundTrips_EverythingStillWorks_AndAScrollFiresTheSpyOnce(int width, int height)
+    public async Task AfterFiveRoundTrips_EverythingStillWorks_AndAScrollFiresTheSpyOnce(int width, int height)
     {
         await EnsureFixturesAsync();
         var phone = width < 960;
@@ -177,21 +177,19 @@ public class StaticGlueTests : StaticReadingTest
         await OpenPostAsync(page, _postA);
         await page.EvaluateAsync("() => { window.__docMarker = 'one-document'; }");
 
-        // Five round trips A -> B -> A through the Related cards: enhanced navigation, never a
-        // full document load.
+        // Five round trips A -> B -> A through the Related cards, each a new document.
         for (var trip = 1; trip <= 5; trip++)
         {
             await NavigateByRelatedCardAsync(page, _postB, _titleB);
             await NavigateByRelatedCardAsync(page, _postA, _titleA);
         }
 
-        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "ten navigations must stay enhanced navigations of one document (a full load would drop the marker).");
+        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker ?? null"), Is.Null,
+            "the links must load new documents.");
 
         await AssertReadingJsAsync(page, phone);
 
-        // One scroll, one call of the scroll spy's handler: listeners never stack across the
-        // navigations (each init tears the previous one down).
+        // One scroll, one call of the scroll spy's handler: each document starts its own.
         // Back to the top first, and let that scroll's own event (and the frames its handlers
         // queue) land before the counters restart: a late event from this scroll would otherwise
         // be counted as the one under test.
@@ -210,7 +208,7 @@ public class StaticGlueTests : StaticReadingTest
             """);
         var calls = await ScrollOnceAsync(page, 1200);
         Assert.That(calls.GetValueOrDefault("spyScrollHandler"), Is.EqualTo(1),
-            $"one scroll must call the spy's handler once after ten enhanced navigations; counts: {System.Text.Json.JsonSerializer.Serialize(calls)}.");
+            $"one scroll must call the spy's handler once after ten navigations; counts: {System.Text.Json.JsonSerializer.Serialize(calls)}.");
         if (phone)
         {
             Assert.That(calls.GetValueOrDefault("panelScrollHandler"), Is.EqualTo(1),
@@ -219,7 +217,7 @@ public class StaticGlueTests : StaticReadingTest
     }
 
     [Test]
-    public async Task ThemeAndSidebarChoices_SurviveAnEnhancedNavigation()
+    public async Task ThemeAndSidebarChoices_SurviveFollowingALink()
     {
         await EnsureFixturesAsync();
         await using var context = await NewDesktopContextAsync();
@@ -236,38 +234,11 @@ public class StaticGlueTests : StaticReadingTest
 
         await NavigateByRelatedCardAsync(page, _postB, _titleB);
 
-        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "the navigation must be an enhanced one (one document).");
+        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker ?? null"), Is.Null,
+            "the link must load a new document.");
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "dark");
         await Expect(page.Locator("html")).ToHaveClassAsync(new System.Text.RegularExpressions.Regex("sidebar-collapsed"));
         await Expect(page.Locator(".theme-switch .label")).ToHaveTextAsync("Theme: Dark");
-    }
-
-    [Test]
-    public async Task LeavingAPost_ByEnhancedNavigation_LeavesNoScrollHandlerBehind()
-    {
-        await EnsureFixturesAsync();
-        await using var context = await NewContextAsync(390, 844);
-        await context.AddInitScriptAsync(CountScrollHandlers);
-        var page = await context.NewPageAsync();
-        await OpenPostAsync(page, _postA);
-        await page.EvaluateAsync("() => { window.__docMarker = 'one-document'; }");
-
-        // Home through the sidebar's Home link: an enhanced navigation to a page with no post JS.
-        await page.Locator("[data-nav-toggle]:visible").First.ClickAsync();
-        await page.Locator("#sidebar-nav a.nav-item[href='/']").ClickAsync();
-        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "Latest Posts" })).ToBeVisibleAsync();
-        Assert.That(await page.EvaluateAsync<string?>("() => window.__docMarker"), Is.EqualTo("one-document"),
-            "Home must open by enhanced navigation.");
-
-        // A scroll event dispatched on the window reaches every scroll listener left on it, whatever
-        // the page's height (Home need not be tall enough to scroll).
-        await page.EvaluateAsync("() => { window.__scrollCalls = {}; }");
-        var calls = await DispatchScrollAsync(page);
-        Assert.That(calls.GetValueOrDefault("spyScrollHandler"), Is.EqualTo(0),
-            "a page without a post must have no scroll spy handler left over from the post it came from.");
-        Assert.That(calls.GetValueOrDefault("panelScrollHandler"), Is.EqualTo(0),
-            "a page without a post must have no outline panel handler left over from the post it came from.");
     }
 
     // ----- the checks (shared by the first-load tests and the after-navigation test) -----
@@ -452,35 +423,6 @@ public class StaticGlueTests : StaticReadingTest
             $"the failure is named in the console; console errors: {string.Join(" | ", errors)}");
     }
 
-    /// <summary>The old post's scroll handlers are torn down before the new page's scripts start, so even a
-    /// start that throws leaves nothing of the previous page running against detached nodes.</summary>
-    [Test]
-    public async Task WhenStartingTheNextPostFails_ThePreviousPostsScrollHandlersAreStillGone()
-    {
-        await EnsureFixturesAsync();
-        await using var context = await NewDesktopContextAsync();
-        await context.AddInitScriptAsync(CountScrollHandlers);
-        var page = await context.NewPageAsync();
-        var errorLog = EventLog.ConsoleTexts(page, "error");
-        await OpenPostAsync(page, _postA);
-        // Post A is up with its spy listening. Make the next start throw (after the teardown, if there is one).
-        await page.EvaluateAsync("() => { window.blogPost.highlightAll = () => { throw new Error('highlight exploded'); }; }");
-
-        await NavigateByRelatedCardAsync(page, _postB, _titleB);
-
-        Assert.That(errorLog.Snapshot(), Has.Some.Contain("static-glue: starting the page's scripts failed"));
-        await page.EvaluateAsync(
-            """
-            async () => {
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                window.__scrollCalls = {};
-            }
-            """);
-        var calls = await ScrollOnceAsync(page, 600);
-        Assert.That(calls.GetValueOrDefault("spyScrollHandler"), Is.Zero,
-            $"post A's scroll spy must be gone after navigating to post B even though B's start failed; counts: {System.Text.Json.JsonSerializer.Serialize(calls)}.");
-    }
-
     private async Task<IBrowserContext> NewContextAsync(int width, int height) =>
         width < 960 ? await NewPhoneContextAsync() : await NewDesktopContextAsync();
 
@@ -534,21 +476,6 @@ public class StaticGlueTests : StaticReadingTest
                 return JSON.stringify(window.__scrollCalls);
             }
             """, y);
-        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(json)!;
-    }
-
-    /// <summary>Dispatches one scroll event on the window; returns the wrapper's call counts after
-    /// two frames.</summary>
-    private static async Task<Dictionary<string, int>> DispatchScrollAsync(IPage page)
-    {
-        var json = await page.EvaluateAsync<string>(
-            """
-            async () => {
-                window.dispatchEvent(new Event('scroll'));
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                return JSON.stringify(window.__scrollCalls);
-            }
-            """);
         return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(json)!;
     }
 

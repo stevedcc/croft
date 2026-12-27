@@ -53,8 +53,8 @@ else if (_result is not null)
 
     protected override async Task OnParametersSetAsync()
     {
-        // Loaded from OnParametersSet — not OnInitialized — because Blazor reuses the page
-        // instance when only the query string changes (?page=N links land here).
+        // Loaded from OnParametersSet and keyed on what the URL supplies, so a repeated parameter
+        // set never loads twice.
         var page = PageQuery.ReadPageNumber(new Uri(Navigation.Uri).Query);
         var key = $"categories|{PageNumber}";
 

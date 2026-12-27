@@ -126,7 +126,6 @@ let spyWaitingForToc = null;
 let spyCurrentId = null;
 let spyScrollHandler = null;
 
-// WORKAROUND(W-085, Blazor): enhanced navigation disposes no component, so the previous post's scroll listeners must be torn down by hand
 // Stops the scroll spy: its observers and its scroll listener. Safe to call at any time.
 function teardownScrollSpy() {
     if (spyObserver) {
@@ -149,17 +148,6 @@ function teardownScrollSpy() {
         spyScrollHandler = null;
     }
 }
-// END WORKAROUND(W-085)
-
-// WORKAROUND(W-085, Blazor): enhanced navigation disposes no component, so the previous post's scroll listeners must be torn down by hand
-// Stops everything this module started for the current page (the scroll spy and the contents
-// panel). The static reading pages call it when an enhanced navigation lands on a page without a
-// post: nothing must keep listening for a page that is gone.
-function teardownPost() {
-    teardownScrollSpy();
-    teardownContentsPanel();
-}
-// END WORKAROUND(W-085)
 
 function initScrollSpy() {
     teardownScrollSpy();
@@ -243,8 +231,8 @@ function initScrollSpy() {
     // heading in the band never fires it and leaves the marking stale (measured: with ~150-word
     // sections a TOC click left the clicked entry unmarked). Recompute on scroll too, at most once
     // per frame; the observer stays because it also reacts to layout changes while nothing scrolls.
-    // Named handler, removed before re-add above: post → post navigation reuses the page and calls
-    // here again — listeners must never stack.
+    // Named handler, removed before re-add above: an interactive page that is reused calls
+    // here again, and listeners must never stack.
     let scrollQueued = false;
     spyScrollHandler = () => {
         if (scrollQueued) {
@@ -396,7 +384,7 @@ function initContentsPanel() {
     updatePanelPin();
 }
 
-// WORKAROUND(W-085, Blazor): enhanced navigation disposes no component, so the previous post's panel listeners must be torn down by hand
+// Stops what initContentsPanel started, so that it can be called again.
 function teardownContentsPanel() {
     if (panelWaiting) {
         panelWaiting.disconnect();
@@ -436,7 +424,6 @@ function teardownContentsPanel() {
     panelEl = null;
     panelScrim = null;
 }
-// END WORKAROUND(W-085)
 
 // WORKAROUND(W-018, Browsers): the outline measures its natural height with the state classes off, leaving inline height alone so scroll anchoring does not chase a pulse
 // The block's natural height: the panel's flow footprint. It must not change while the panel
@@ -695,4 +682,4 @@ document.addEventListener('focusin', event => {
 });
 // END WORKAROUND(W-012)
 
-window.blogPost = { highlightAll, decorateImages, initScrollSpy, scrollToHash, initContentsPanel, teardownPost };
+window.blogPost = { highlightAll, decorateImages, initScrollSpy, scrollToHash, initContentsPanel };
