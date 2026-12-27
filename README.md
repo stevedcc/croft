@@ -17,7 +17,8 @@ branding and a handful of settings, so the same images serve any number of sites
   reading side, no cookies for readers.
 - **A strict Content Security Policy.** `default-src 'none'`, every directive explicit, scripts
   pinned by path and Subresource Integrity, no `'unsafe-inline'` for scripts, no nonces (so pages
-  stay cacheable), Trusted Types reported. The policy per page type is snapshotted in the tests.
+  stay cacheable), Trusted Types enforced on the public pages. The policy per page type is
+  snapshotted in the tests.
 - **Writing and administration** as an interactive Blazor Server app: a Markdown editor with live
   preview, drafts that survive a lost session, scheduled publishing, categories, tags, media,
   pages placed in the sidebar or footer.
@@ -286,8 +287,8 @@ request, so a cached response stays valid):
 
 | Document | `script-src` |
 |---|---|
-| A static page (the reading pages: home, post, category, tag, categories, static page, search; the not-found and error pages) | `'sha256-<theme bootstrap>'` and the site's origin (`Blog:BaseUrl`) plus `/_framework/`, `/js/`, `/lib/` |
-| An interactive document (admin and the editor; the login redirect is not a document) | the same, plus `/_content/MudBlazor/` and `/Components/Layout/` |
+| A static page (the reading pages: home, post, category, tag, categories, static page, search; the Mastodon reply page; the not-found and error pages) | `'sha256-<theme bootstrap>'`, `'sha256-<import map>'` and the site's origin (`Blog:BaseUrl`) plus `/js/`, `/lib/` |
+| An interactive document (admin and the editor; the login redirect is not a document) | `'sha256-<theme bootstrap>'` and the origin plus `/_framework/` (`blazor.web.js`), `/js/`, `/lib/`, `/_content/MudBlazor/` and `/Components/Layout/` |
 | The sign-out interstitial | exactly `/js/logout.js` |
 | Anything else (redirects, files, feeds) | `'none'` |
 
@@ -296,10 +297,16 @@ still be the file the build produced (`Services/StaticAssetIntegrity`, W-090). M
 style-block hashes go on `style-src-elem` of interactive documents only (a reading page has no
 inline style), `form-action` is `'self'` only (no form of ours posts to the IdP: sign-in is a
 redirect, sign-out a link chain), and `style-src-attr 'unsafe-inline'` is on the staff area only (`/admin`, `/editor`, W-007). The
-static reading pages also send `Content-Security-Policy-Report-Only: require-trusted-types-for
-'script'; trusted-types 'none'; report-uri /csp-report; report-to csp`: `blazor.web.js`'s
-enhanced navigation violates it (W-091), so the violations are reported to the same endpoint and
-nothing is enforced yet. A reading page also sets no cookie (W-092); outside Development every
+static pages load no `blazor.web.js`: a link between them is a plain page load. Their policy also
+enforces Trusted Types (`require-trusted-types-for 'script'; trusted-types 'none'`, with no
+`default` policy), so a script that writes a string to a DOM sink throws.
+
+A static page carries an import map that sends `js/post.js`, `js/shell.js` and the highlight.js
+modules to their fingerprinted names, which browsers cache without revalidating, each with an
+`integrity` digest (`Services/ScriptImportMap`). It is the only inline script besides the theme
+bootstrap, and `script-src` allows exactly its text by hash.
+
+A reading page also sets no cookie (W-092); outside Development every
 cookie the site sets is `Secure`. `CspPolicySnapshotTests` pins the complete header of each kind
 of document, so a change to the policy is a visible change to a snapshot; loosening anything is the
 owner's decision. The admin theme's style hashes depend on the runtime's `Math.Round`: MudBlazor

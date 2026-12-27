@@ -340,11 +340,13 @@ table. What it means here:
   StaticPage, Search) carry `@attribute [ExcludeFromInteractiveRouting]` and render as **static
   SSR**: no Blazor circuit, no WebSocket, no `[PersistentState]` (there is no handoff to restore),
   no `OnAfterRenderAsync`, no event handlers. They load their data once in
-  `OnParametersSetAsync`. Links between them use Blazor's enhanced navigation. Their JavaScript
-  (shell, theme switch, scroll spy, contents panel, highlighting) is started
-  by `wwwroot/js/static-glue.js` on load and after every `enhancedload`; the search is a plain GET
-  form. A new reading page follows the same rules; a page that needs an event handler or component
-  state is interactive, not a reading page.
+  `OnParametersSetAsync`. Static documents load no `blazor.web.js`, so links between them are plain
+  page loads. Their JavaScript (shell, theme switch, scroll spy, contents panel, highlighting) is
+  started by `wwwroot/js/static-glue.js`, which runs once for each document; the search is a plain
+  GET form. A new reading page follows the same rules; a page that needs an event handler or
+  component state is interactive, not a reading page.
+- **The Mastodon reply page** (`/discussion/mastodon/reply`) is static in the same way, and is not
+  one of the reading pages (it is not output-cached).
 - **The not-found and error pages are static too** (`[ExcludeFromInteractiveRouting]`, plain markup): an anonymous visitor never opens a circuit, and `CircuitAdmissionMiddleware` refuses a circuit start from a request that is not signed in.
 - **Everything else is interactive** (admin, editor, login/logout): every such page
   prerenders on the server, then runs again when the circuit connects: `OnInitializedAsync` runs
