@@ -63,8 +63,8 @@ public class CspTests : WebTest
                 headerNames.Any(name => name.Equals("content-security-policy", StringComparison.OrdinalIgnoreCase)),
                 Is.True,
                 $"The E2E stack must send the enforcing Content-Security-Policy header (Csp:ReportOnly=false); got headers: {string.Join(", ", headerNames)}");
-            // The reading pages carry one report-only policy of their own, the Trusted Types
-            // directives (W-091); a stack that ran the whole policy report-only would show more.
+            // The reading pages carried a report-only Trusted Types policy until brief 23a enforced it;
+            // a stack that ran the whole policy report-only would show the whole policy here.
             Assert.That(
                 response.Headers.TryGetValue("content-security-policy-report-only", out var reportOnly) ? reportOnly : string.Empty,
                 Is.Empty.Or.EqualTo("require-trusted-types-for 'script'; trusted-types 'none'; report-uri /csp-report; report-to csp"),
@@ -504,8 +504,8 @@ public class CspTests : WebTest
         TestContext.Progress.WriteLine($"CSP measurement ({surface}): {findings}");
         Assert.That(probe.Violations, Has.Count.EqualTo(0), findings);
         Assert.That(probe.ConsoleErrors, Has.Count.EqualTo(0), findings);
-        Assert.That(probe.TrustedTypesReports.Where(report => !report.SourceFile.Contains("blazor.web", StringComparison.Ordinal)), Is.Empty,
-            "only blazor.web.js (W-091) may report a Trusted Types violation; none of the site's own scripts does");
+        Assert.That(probe.Violations.Concat(probe.TrustedTypesReports).Where(v => v.Directive == "require-trusted-types-for"), Is.Empty,
+            "no Trusted Types violation of any disposition, reported or enforced");
     }
 
     /// <summary>One fixture set per run (unique via RunId), created through the admin UI: a

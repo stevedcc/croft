@@ -39,23 +39,15 @@ public class CspHeaderTests
         using var client = factory.CreateClient();
         var importMapSource = CspSnapshots.ImportMapSource(await client.GetStringAsync("/"));
         return
-            $"default-src 'none'; script-src {ThemeScriptSource} {importMapSource} https://example.com/_framework/ " +
+            $"default-src 'none'; script-src {ThemeScriptSource} {importMapSource} " +
             "https://example.com/js/ https://example.com/lib/; style-src 'self'; " +
             "style-src-elem 'self'; " +
             "style-src-attr 'none'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
             "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; " +
             "frame-ancestors 'none'; frame-src 'none'; worker-src 'none'; " +
+            "require-trusted-types-for 'script'; trusted-types 'none'; " +
             "report-uri /csp-report; report-to csp";
     }
-
-    // In report-only mode the whole policy is report-only already, so the reading pages'
-    // Trusted Types directives (10c item 4) join the one header, before the report endpoints.
-    private static async Task<string> ReportOnlyModePolicyAsync(WebApplicationFactory<Program> factory) =>
-        (await BasePolicyAsync(factory)).Replace("worker-src 'none'; ",
-            "worker-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'; ");
-
-    private const string TrustedTypesReportOnly =
-        "require-trusted-types-for 'script'; trusted-types 'none'; report-uri /csp-report; report-to csp";
 
     [Fact]
     public async Task PageResponse_CarriesExactlyOneCspHeader_WithTheBasePolicy()
@@ -66,7 +58,7 @@ public class CspHeaderTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.GetValues("Content-Security-Policy-Report-Only").Should().ContainSingle(
-            "one middleware writes one header").Which.Should().Be(await ReportOnlyModePolicyAsync(factory));
+            "one middleware writes one header").Which.Should().Be(await BasePolicyAsync(factory));
         response.Headers.Contains("Content-Security-Policy").Should().BeFalse(
             "Blazor's own frame-ancestors header is disabled; our policy is the only CSP writer");
         response.Headers.GetValues("Reporting-Endpoints").Should().ContainSingle(
@@ -81,7 +73,7 @@ public class CspHeaderTests
         using var response = await client.GetAsync("/");
 
         response.Headers.GetValues("Content-Security-Policy-Report-Only").Should().ContainSingle()
-            .Which.Should().Be(await ReportOnlyModePolicyAsync(factory));
+            .Which.Should().Be(await BasePolicyAsync(factory));
         response.Headers.Contains("Content-Security-Policy").Should().BeFalse(
             "report-only mode — the rollout's first step — must not also send the enforcing header");
     }
@@ -95,9 +87,8 @@ public class CspHeaderTests
 
         response.Headers.GetValues("Content-Security-Policy").Should().ContainSingle(
             "one middleware writes one header").Which.Should().Be(await BasePolicyAsync(factory));
-        response.Headers.GetValues("Content-Security-Policy-Report-Only").Should().ContainSingle(
-            "the only report-only policy on an enforced site is the reading pages' Trusted Types").Which
-            .Should().Be(TrustedTypesReportOnly);
+        response.Headers.Contains("Content-Security-Policy-Report-Only").Should().BeFalse(
+            "an enforced site sends no report-only policy: Trusted Types are enforced (brief 23a)");
     }
 
     [Fact]
@@ -109,9 +100,8 @@ public class CspHeaderTests
 
         response.Headers.GetValues("Content-Security-Policy").Should().ContainSingle(
             "one middleware writes one header").Which.Should().Be(await BasePolicyAsync(factory));
-        response.Headers.GetValues("Content-Security-Policy-Report-Only").Should().ContainSingle(
-            "enforced mode sends no report-only policy but the reading pages' Trusted Types").Which
-            .Should().Be(TrustedTypesReportOnly);
+        response.Headers.Contains("Content-Security-Policy-Report-Only").Should().BeFalse(
+            "an enforced site sends no report-only policy: Trusted Types are enforced (brief 23a)");
     }
 
     [Fact]
@@ -126,7 +116,7 @@ public class CspHeaderTests
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/");
 
-        var expected = (await ReportOnlyModePolicyAsync(factory)).Replace(
+        var expected = (await BasePolicyAsync(factory)).Replace(
             "img-src 'self';", "img-src 'self' https://cdn.example.com https://images.example.com;");
         response.Headers.GetValues("Content-Security-Policy-Report-Only").Should().ContainSingle()
             .Which.Should().Be(expected, "the site's Csp:Add sources merge beside the base ones, never replace them");
