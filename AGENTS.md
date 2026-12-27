@@ -205,6 +205,11 @@ compares the output with the sources, and runs the published Web app against one
 `MinifyCss.targets`, to the version of `ESBuild.MSBuild`, to the .NET SDK, or to a stylesheet in a
 way that uses CSS the sources did not use before. CI runs both (the `e2e` and `image-tests` jobs).
 
+**Navigation timing (`Croft.Web.E2E`, brief 23a).** The opt-in `NavigationTiming` category,
+`dev/run-e2e.sh --navigation-timing`, publishes the Web app and measures clicks between reading pages
+with 20 ms latency each way. `--web-dir <folder>` measures an already published build with the same
+tests, to compare two commits. Single runs are noisy: compare several pairs on an idle machine.
+
 CSP measurements also run in Firefox and WebKit (`dev/run-e2e.sh --browser firefox --csp-enforced`, or
 `BROWSER=firefox|webkit` for a manual run): install them once with
 `node tests/Croft.Web.E2E/bin/Debug/net11.0/.playwright/package/cli.js install firefox webkit`. WebKit

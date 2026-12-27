@@ -39,7 +39,7 @@
 #                       port, and hands the test the environment start-local.sh gives the Web app, so
 #                       the test can run the published app there. No second or third pass.
 #   --navigation-timing run only the NavigationTiming category (brief 23a: the time from a click on a
-#                       link to the painted target page) against a Release publish of the Web app with
+#                       link to the target page on screen) against a Release publish of the Web app with
 #                       its output cache on. It starts one instance, stops that instance's Debug Web app
 #                       and serves the published one in its place (environment Production, so that
 #                       fingerprinted files are cacheable; anonymous pages only, so its sign-in

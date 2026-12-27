@@ -44,8 +44,8 @@ hljs.registerLanguage('cshtml', xml);
 // Highlights the code blocks under root. Safe to re-run after every interactive render
 // (spec §5.4): already-highlighted blocks are left alone.
 //
-// highlight.js's own highlightElement writes the result with innerHTML, a Trusted Types sink the
-// reading pages' report-only policy would flag on every post. The result is built as DOM nodes
+// highlight.js's own highlightElement writes the result with innerHTML, a Trusted Types sink that
+// the reading pages' policy refuses: it would throw on every post. The result is built as DOM nodes
 // here instead (see appendHighlighted), with what highlightElement leaves on the element: the
 // hljs class, the language class and data-highlighted.
 function highlightAll(root) {
