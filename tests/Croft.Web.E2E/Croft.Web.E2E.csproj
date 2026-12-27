@@ -14,7 +14,8 @@
        fallback banner's pixel test, which needs a site with no branding folder: dev/run-e2e.sh
        runs it as its own second pass, or alone with its default-branding flag) and the PublishedCss category
        (brief 21b: publishes the Web app and runs the published output; dev/run-e2e.sh with its
-       published-css flag) are excluded from the
+       published-css flag) and the NavigationTiming category
+       (brief 23a: click-to-paint measurement; dev/run-e2e.sh with its navigation-timing flag) are excluded from the
        normal run — this is
        how dev/run-e2e.sh keeps both out by default. The Csp category (the CSP measurement in
        CspTests) runs in it like everything else since Csp:ReportOnly defaults to false: a
@@ -23,7 +24,7 @@
        `dotnet test` with filter "Category=HaTests" runs exactly those tests, and
        `dev/run-e2e.sh` with its csp-enforced flag narrows to "Category=Csp". -->
   <PropertyGroup>
-    <VSTestTestCaseFilter Condition="'$(VSTestTestCaseFilter)' == ''">Category!=LargeData&amp;Category!=HaTests&amp;Category!=DefaultBranding&amp;Category!=PublishedCss</VSTestTestCaseFilter>
+    <VSTestTestCaseFilter Condition="'$(VSTestTestCaseFilter)' == ''">Category!=LargeData&amp;Category!=HaTests&amp;Category!=DefaultBranding&amp;Category!=PublishedCss&amp;Category!=NavigationTiming</VSTestTestCaseFilter>
   </PropertyGroup>
 
   <ItemGroup>
