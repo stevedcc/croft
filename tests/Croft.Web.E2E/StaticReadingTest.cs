@@ -139,12 +139,20 @@ public abstract class StaticReadingTest : WebTest
     /// document.</summary>
     protected async Task<IResponse> LoadWithInsertedElementAsync(string url, string element)
     {
+        var inserted = false;
         await Page.RouteAsync(url, async route =>
         {
             var response = await route.FetchAsync();
             var body = await response.TextAsync();
             var end = body.LastIndexOf("</body>", StringComparison.Ordinal);
-            Assert.That(end, Is.GreaterThan(0), "the document has a body to insert into");
+            if (end < 0)
+            {
+                // Passed on as it came: the assertion below names the reason, which one in here could not.
+                await route.FulfillAsync(new RouteFulfillOptions { Response = response });
+                return;
+            }
+
+            inserted = true;
             // The length and encoding headers describe the original body, not the edited one.
             var headers = response.Headers
                 .Where(header => header.Key is not ("content-length" or "content-encoding"))
@@ -152,6 +160,7 @@ public abstract class StaticReadingTest : WebTest
             await route.FulfillAsync(new RouteFulfillOptions { Status = response.Status, Headers = headers, Body = body.Insert(end, element) });
         });
         var page = await Page.GotoAsync(url);
+        Assert.That(inserted, Is.True, $"{url} has a </body> to insert before");
         return page!;
     }
 

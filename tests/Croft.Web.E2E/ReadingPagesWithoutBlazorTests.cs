@@ -52,6 +52,11 @@ public class ReadingPagesWithoutBlazorTests : StaticReadingTest
     [Test]
     public async Task AnAdminPage_StillLoadsBlazorWebJs()
     {
+        if (Browser.BrowserType.Name == "webkit")
+        {
+            Assert.Ignore("WebKit cannot sign in over plain http://localhost (Secure correlation cookie).");
+        }
+
         await LoginAsync("admin@example.com", "password");
         using var requests = EventLog.RequestUrls(Page);
         await Page.GotoAsync($"{BaseUrl}/admin/posts");

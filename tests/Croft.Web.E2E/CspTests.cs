@@ -63,11 +63,11 @@ public class CspTests : WebTest
                 headerNames.Any(name => name.Equals("content-security-policy", StringComparison.OrdinalIgnoreCase)),
                 Is.True,
                 $"The E2E stack must send the enforcing Content-Security-Policy header (Csp:ReportOnly=false); got headers: {string.Join(", ", headerNames)}");
-            // The reading pages carried a report-only Trusted Types policy until brief 23a enforced it;
-            // a stack that ran the whole policy report-only would show the whole policy here.
+            // No document sends a report-only policy (brief 23a enforced the last one, Trusted Types);
+            // a stack that ran the whole policy report-only would show it here.
             Assert.That(
                 response.Headers.TryGetValue("content-security-policy-report-only", out var reportOnly) ? reportOnly : string.Empty,
-                Is.Empty.Or.EqualTo("require-trusted-types-for 'script'; trusted-types 'none'; report-uri /csp-report; report-to csp"),
+                Is.Empty,
                 "The E2E stack must not run report-only: the measurement would report violations while nothing is actually blocked.");
         });
     }

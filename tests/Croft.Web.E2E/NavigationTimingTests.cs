@@ -41,7 +41,7 @@ public class NavigationTimingTests : StaticReadingTest
     private sealed record Transition(string Name, string From, string To, string Heading);
 
     [Test]
-    public async Task FromAClickToThePaintedTargetPage()
+    public async Task FromAClickToTheTargetPageOnScreen()
     {
         Assert.That(Environment.GetEnvironmentVariable("E2E_NAVIGATION_TIMING"), Is.Not.Null.And.Not.Empty,
             "run this through dev/run-e2e.sh --navigation-timing, which serves a published Web app");
@@ -90,6 +90,7 @@ public class NavigationTimingTests : StaticReadingTest
                 }
 
                 Assert.That(times, Has.All.GreaterThan(0));
+                Assert.That(newDocuments, Is.Zero.Or.EqualTo(Runs), "every run of a transition measures the same kind of navigation");
                 times.Sort();
                 paints.Sort();
                 var paintReport = paints.Count == Runs
@@ -102,7 +103,6 @@ public class NavigationTimingTests : StaticReadingTest
         }
 
         TestContext.Progress.WriteLine(report.ToString());
-        await File.WriteAllTextAsync($"/tmp/blog-e2e-{InstanceNumber}-navigation-timing.txt", report.ToString());
     }
 
     private async Task<(double Milliseconds, double? Paint, string Views)> MeasureAsync(
