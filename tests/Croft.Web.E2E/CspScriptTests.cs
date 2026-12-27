@@ -64,7 +64,7 @@ public class CspScriptTests : StaticReadingTest
         var url = target == "MEDIA" ? $"/api/media/{_mediaId}" : target;
         var probe = await CspViolationProbe.AttachAsync(Page);
         await probe.StepAsync("reading page, before the injection");
-        var document = await Page.GotoAsync($"{BaseUrl}/post/{_postSlug}");
+        await Page.GotoAsync($"{BaseUrl}/post/{_postSlug}");
         await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
         await WaitForInteractiveAsync(Page);
         await probe.DrainAsync();
@@ -94,8 +94,9 @@ public class CspScriptTests : StaticReadingTest
             await session.SendAsync("Network.enable");
             await session.SendAsync("Network.enableReportingApi", new Dictionary<string, object> { ["enable"] = true });
         }
-        await Page.EvaluateAsync(
-            "(src) => { const script = document.createElement('script'); script.src = src; document.head.appendChild(script); }", url);
+        // The same page with the script in its HTML: enforced Trusted Types refuse a script that is
+        // injected from script before script-src is asked.
+        var document = await LoadWithInsertedElementAsync($"{BaseUrl}/post/{_postSlug}", $"<script src=\"{url}\"></script>");
         await Page.WaitForFunctionAsync("() => (window.__cspProbeEvents ?? []).length > 0");
         var violations = await probe.DrainAsync();
 
@@ -106,8 +107,7 @@ public class CspScriptTests : StaticReadingTest
             "the refused script did not run");
         if (Browser.BrowserType.Name == "chromium")
         {
-            // The refusal itself (script-src-elem for this URL), not the report-only Trusted Types report that
-            // the same injected script also raises (W-091): that one names the URL in its sample only.
+            // The refusal itself: script-src-elem for this URL.
             bool IsTheRefusal((string Destination, string Type, JsonElement Body, string InitiatorUrl) r) =>
                 r.Destination == "csp" && r.Type == "csp-violation"
                 && r.Body.TryGetProperty("effectiveDirective", out var directive) && directive.GetString() == "script-src-elem"
@@ -120,7 +120,7 @@ public class CspScriptTests : StaticReadingTest
             // would (the Reporting API's wire format), to the endpoint the page's own headers name
             // for that group — so a route, content type or auth change on /csp-report, or a group
             // renamed in one header only, fails this test instead of silently losing every report.
-            var headers = await document!.AllHeadersAsync();
+            var headers = await document.AllHeadersAsync();
             var endpoints = headers.GetValueOrDefault("reporting-endpoints") ?? string.Empty;
             var endpoint = System.Text.RegularExpressions.Regex.Match(endpoints, "(?:^|,)\\s*csp=\"(?<url>[^\"]+)\"");
             Assert.That(endpoint.Success, Is.True, $"the page's Reporting-Endpoints header names the 'csp' group; it says '{endpoints}'");

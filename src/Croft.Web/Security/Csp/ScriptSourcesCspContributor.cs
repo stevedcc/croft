@@ -14,10 +14,11 @@ namespace Croft.Web.Security.Csp;
 /// absolute with the site's origin, or is the one inline script, allowed by its hash.
 /// <list type="bullet">
 /// <item>A static reading page: the theme bootstrap's hash, the import map's hash
-/// (<see cref="ScriptImportMap"/>), <c>/_framework/</c> (blazor.web.js),
+/// (<see cref="ScriptImportMap"/>),
 /// <c>/js/</c> (the page scripts and the modules they import) and <c>/lib/</c> (highlight.js).</item>
-/// <item>An interactive document: the same without the import map, plus <c>/_content/MudBlazor/</c> and
-/// <c>/Components/Layout/</c> (the reconnect modal's module script).</item>
+/// <item>An interactive document: the same without the import map, plus <c>/_framework/</c>
+/// (blazor.web.js), <c>/_content/MudBlazor/</c> and <c>/Components/Layout/</c> (the reconnect modal's
+/// module script).</item>
 /// <item>The sign-out interstitial (not a Razor page): exactly <c>/js/logout.js</c>.</item>
 /// <item>Anything else keeps the base policy's <c>script-src 'none'</c>.</item>
 /// </list>
@@ -31,8 +32,11 @@ public sealed class ScriptSourcesCspContributor(IOptions<BlogOptions> blogOption
 {
     private static readonly string ThemeBootstrapSource = HashSource(ThemeBootstrapScript.Text);
 
-    private static readonly string[] StaticDirectories = ["/_framework/", "/js/", "/lib/"];
+    private static readonly string[] StaticDirectories = ["/js/", "/lib/"];
     private static readonly string[] InteractiveDirectories = ["/_content/MudBlazor/", "/Components/Layout/"];
+
+    /// <summary>blazor.web.js, which only interactive documents load.</summary>
+    private const string FrameworkDirectory = "/_framework/";
 
     private readonly string? _configuredOrigin = OriginOf(blogOptions.Value.BaseUrl);
 
@@ -50,6 +54,7 @@ public sealed class ScriptSourcesCspContributor(IOptions<BlogOptions> blogOption
                 break;
             case CspDocumentKind.Interactive:
                 policy.Add("script-src", [ThemeBootstrapSource,
+                    origin + FrameworkDirectory,
                     .. StaticDirectories.Select(path => origin + path),
                     .. InteractiveDirectories.Select(path => origin + path)]);
                 break;

@@ -1,14 +1,13 @@
+using Croft.Shared.Enums;
+
 namespace Croft.Web.E2E;
 
 /// <summary>
-/// Brief 10c item 4: Trusted Types on the reading pages, as far as the spike allows. The pages
-/// ship <c>require-trusted-types-for 'script'; trusted-types 'none'</c> in
-/// Content-Security-Policy-Report-Only, and the measurement here is what the browsers report:
-/// every violation comes from <c>blazor.web.js</c> (its enhanced navigation parses the fetched
-/// document with DOMParser, and Firefox also re-creates the JSON-LD script element), none from
-/// the site's own scripts. A post with a code block loads with ZERO Trusted Types violations
-/// (highlight.js's innerHTML sink is gone from post.js), and the theme switch, the contents panel
-/// and the search add none either. Any engine (<c>BROWSER=…</c>); Category=Csp.
+/// Brief 23a item 3: Trusted Types are enforced on the static documents
+/// (<c>require-trusted-types-for 'script'; trusted-types 'none'</c> in Content-Security-Policy):
+/// they load no blazor.web.js any more, and the site's own scripts use no sink. Using every reading
+/// page raises no violation of any disposition, and a write to a sink throws. Any engine
+/// (<c>BROWSER=…</c>); Category=Csp.
 /// </summary>
 [Parallelizable(ParallelScope.Fixtures)]
 [Category("Csp")]
@@ -20,16 +19,16 @@ public class TrustedTypesTests : StaticReadingTest
     private static bool _dataReady;
     private static string _postSlug = string.Empty;
     private static string _categorySlug = string.Empty;
+    private static string _tagSlug = string.Empty;
+    private static string _pageSlug = string.Empty;
 
     [Test]
-    public async Task ReportOnlyHeader_IsOnTheReadingPage_AndNotOnTheEnforcingPolicy()
+    public async Task TheEnforcedPolicyCarriesTrustedTypes_AndThereIsNoReportOnlyHeader()
     {
         await using var response = await Page.APIRequest.GetAsync(BaseUrl);
         var headers = response.Headers;
-        Assert.That(headers["content-security-policy-report-only"], Does.Contain("require-trusted-types-for 'script'"));
-        Assert.That(headers["content-security-policy-report-only"], Does.Contain("trusted-types 'none'"));
-        Assert.That(headers["content-security-policy"], Does.Not.Contain("trusted-types"),
-            "blazor.web.js violates Trusted Types, so they are reported, never enforced");
+        Assert.That(headers["content-security-policy"], Does.Contain("require-trusted-types-for 'script'; trusted-types 'none'"));
+        Assert.That(headers.Keys, Has.None.EqualTo("content-security-policy-report-only"));
     }
 
     [Test]
@@ -47,59 +46,44 @@ public class TrustedTypesTests : StaticReadingTest
             "the highlighted block still holds the code as text");
 
         await probe.DrainAsync();
-        var trustedTypes = probe.TrustedTypesReports.ToList();
+        var trustedTypes = TrustedTypesViolations(probe);
         Assert.That(trustedTypes, Is.Empty,
             $"loading a post must not touch a Trusted Types sink; got: {string.Join("; ", trustedTypes)}");
     }
 
     [Test]
-    public async Task EveryTrustedTypesViolationOnTheReadingPages_ComesFromBlazorWebJs()
+    public async Task UsingEveryReadingPage_RaisesNoTrustedTypesViolation()
     {
         await EnsureFixturesAsync();
         var probe = await CspViolationProbe.AttachAsync(Page);
 
-        await probe.StepAsync("post");
-        await Page.GotoAsync($"{BaseUrl}/post/{_postSlug}");
-        await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-        await WaitForInteractiveAsync(Page);
+        await WalkReadingPagesAsync(probe, new Walk(_postSlug, _categorySlug, _tagSlug, _pageSlug, RunId));
 
-        await probe.StepAsync("theme switch");
-        var before = (await Page.Locator(".theme-switch").TextContentAsync())?.Trim();
-        await Page.Locator(".theme-switch").ClickAsync();
-        await Page.WaitForFunctionAsync(
-            "prev => document.querySelector('.theme-switch').textContent.trim() !== prev", before);
-
-        await probe.StepAsync("contents rail");
-        await Page.Locator(".toc__link").First.ClickAsync();
-        await Page.WaitForURLAsync(url => url.Contains('#'));
-
-        await probe.StepAsync("enhanced navigation to a category");
-        await Page.EvaluateAsync("() => { window.__ttMarker = 'same document'; }");
-        await Page.Locator("#sidebar-nav a[href^='/category/']").First.ClickAsync();
-        await Page.WaitForURLAsync(url => url.Contains("/category/"));
-        await WaitForInteractiveAsync(Page);
-        Assert.That(await Page.EvaluateAsync<string?>("() => window.__ttMarker ?? null"), Is.EqualTo("same document"),
-            "the category link was followed by an enhanced navigation (no new document)");
-        await Page.WaitForFunctionAsync("() => (window.__cspProbeEvents ?? []).length > 0",
-            null, new PageWaitForFunctionOptions { Timeout = 10000 });
-
-        await probe.StepAsync("search");
-        await Page.GotoAsync($"{BaseUrl}/search");
-        await WaitForInteractiveAsync(Page);
-        await Page.Locator("#search-field").FillAsync(RunId);
-        await Page.Locator("#search-field").PressAsync("Enter");
-        await Page.WaitForURLAsync(url => url.Contains("q="));
-        await WaitForInteractiveAsync(Page);
-
-        await probe.DrainAsync();
-        var trustedTypes = probe.TrustedTypesReports.ToList();
-        Assert.That(trustedTypes, Is.Not.Empty,
-            "enhanced navigation reaches a Trusted Types sink in blazor.web.js: the report-only policy is live; "
-            + CspViolationProbe.FormatFindings(probe.Violations, probe.ConsoleErrors));
-        Assert.That(trustedTypes.Where(v => !v.SourceFile.Contains("blazor.web", StringComparison.Ordinal)), Is.Empty,
-            $"only blazor.web.js may violate Trusted Types; the others: {string.Join("; ", trustedTypes.Where(v => !v.SourceFile.Contains("blazor.web", StringComparison.Ordinal)))}");
-        Assert.That(trustedTypes.All(v => v.Disposition == "report"), Is.True, "they are reported, not enforced");
+        var trustedTypes = TrustedTypesViolations(probe);
+        Assert.That(trustedTypes, Is.Empty, $"no sink on any reading page; got: {string.Join("; ", trustedTypes)}");
+        Assert.That(probe.Violations, Is.Empty, CspViolationProbe.FormatFindings(probe.Violations, probe.ConsoleErrors));
+        Assert.That(probe.ConsoleErrors, Is.Empty, CspViolationProbe.FormatFindings(probe.Violations, probe.ConsoleErrors));
     }
+
+    [Test]
+    public async Task AWriteToASink_OnAReadingPage_Throws()
+    {
+        await Page.GotoAsync(BaseUrl);
+        await WaitForInteractiveAsync(Page);
+        if (Browser.BrowserType.Name is not ("chromium" or "firefox")
+            && await Page.EvaluateAsync<bool>("() => window.trustedTypes === undefined"))
+        {
+            Assert.Ignore($"{Browser.BrowserType.Name} has no Trusted Types, so it enforces none.");
+        }
+
+        var outcome = await Page.EvaluateAsync<string>(
+            "() => { try { document.body.innerHTML = '<b>x</b>'; return 'written'; } catch (error) { return error.constructor.name; } }");
+
+        Assert.That(outcome, Is.EqualTo("TypeError"));
+    }
+
+    private static List<CspViolation> TrustedTypesViolations(CspViolationProbe probe) =>
+        [.. probe.Violations.Concat(probe.TrustedTypesReports).Where(v => v.Directive == "require-trusted-types-for")];
 
     private async Task EnsureFixturesAsync()
     {
@@ -118,8 +102,11 @@ public class TrustedTypesTests : StaticReadingTest
 
             var category = await CreateCategoryAsync($"Tt Cat {RunId}");
             _categorySlug = category.Slug;
-            var post = await PublishAsync($"Tt Post {RunId}", BodyWithSections(RunId, 4), null, category.Id);
+            _tagSlug = $"tt{RunId}";
+            var post = await PublishAsync($"Tt Post {RunId}", BodyWithSections(RunId, 4), [_tagSlug], category.Id);
             _postSlug = post.Slug;
+            await LinkToMastodonAsync(post, RunId);
+            _pageSlug = (await PublishAsync($"Tt Page {RunId}", $"Pagemarker {RunId} waits.", kind: PostKind.Page)).Slug;
             _dataReady = true;
         }
         finally

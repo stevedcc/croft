@@ -98,9 +98,9 @@ public sealed class CspViolationProbe
     private CspViolationProbe(IPage page) => _page = page;
 
     /// <summary>Every violation of the ENFORCED policy recorded so far (across all steps and
-    /// documents). The reading pages' report-only Trusted Types reports are not among them: they
-    /// are expected from blazor.web.js (W-091) and kept in <see cref="TrustedTypesReports"/>, where
-    /// the tests check that no script of the site's own appears.</summary>
+    /// documents). Report-only Trusted Types reports are not among them: they are kept in
+    /// <see cref="TrustedTypesReports"/> (the site sends none since brief 23a, and the tests check
+    /// both lists).</summary>
     public IReadOnlyList<CspViolation> Violations => _violations;
 
     /// <summary>The report-only Trusted Types violations recorded so far.</summary>
@@ -196,7 +196,7 @@ public sealed class CspViolationProbe
             || (text.Contains("[Report Only]", StringComparison.Ordinal)
                 && text.Contains("require-trusted-types-for", StringComparison.Ordinal)))
         {
-            // The reading pages' report-only Trusted Types policy (W-091) logs one such line per
+            // A report-only Trusted Types policy logs one such line per
             // report (Chromium: "The policy is report-only"; WebKit: "[Report Only] This requires a
             // TrustedHTML value…"); the reports themselves are kept in TrustedTypesReports.
             return;

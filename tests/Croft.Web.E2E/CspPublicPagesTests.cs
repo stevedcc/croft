@@ -123,6 +123,17 @@ public class CspPublicPagesTests : StaticReadingTest
     }
 
     [Test]
+    public async Task UsingEveryReadingPage_UnderEnforcedTrustedTypes_ZeroViolations()
+    {
+        await EnsureFixturesAsync();
+        var probe = await CspViolationProbe.AttachAsync(Page);
+
+        await WalkReadingPagesAsync(probe, new Walk(_bannerSlug, _categorySlug, _tagSlug, _pageSlug, RunId));
+
+        await AssertZeroViolationsAsync(probe, $"a walk over the reading pages in {Engine}");
+    }
+
+    [Test]
     public async Task NotFoundPage_IsAStaticDocument_OpensNoCircuit_ZeroViolations()
     {
         // Brief 13a: the not-found page is a static document; an anonymous visitor who lands on
@@ -210,8 +221,8 @@ public class CspPublicPagesTests : StaticReadingTest
         TestContext.Progress.WriteLine($"CSP measurement ({surface}): {findings}");
         Assert.That(probe.Violations, Has.Count.EqualTo(0), findings);
         Assert.That(probe.ConsoleErrors, Has.Count.EqualTo(0), findings);
-        Assert.That(probe.TrustedTypesReports.Where(report => !report.SourceFile.Contains("blazor.web", StringComparison.Ordinal)), Is.Empty,
-            "only blazor.web.js (W-091) may report a Trusted Types violation; none of the site's own scripts does");
+        Assert.That(probe.Violations.Concat(probe.TrustedTypesReports).Where(v => v.Directive == "require-trusted-types-for"), Is.Empty,
+            "no Trusted Types violation of any disposition, reported or enforced");
     }
 
     private async Task EnsureFixturesAsync()
@@ -235,6 +246,7 @@ public class CspPublicPagesTests : StaticReadingTest
             var banner = await UploadBannerAsync($"csp-pub-{RunId}.png");
             var withBanner = await PublishAsync($"Csp Pub Banner {RunId}", BodyWithSections(RunId, 3), [_tagSlug], category.Id, bannerImageId: banner);
             _bannerSlug = withBanner.Slug;
+            await LinkToMastodonAsync(withBanner, RunId);
             // No category: KeyboardFocusTests tabs through the home page's cards and reads a repeated
             // control (two cards with the same category chip) as the focus wrapping around.
             var plain = await PublishAsync($"Csp Pub Plain {RunId}", BodyWithSections(RunId, 2));

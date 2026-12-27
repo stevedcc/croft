@@ -63,30 +63,35 @@ public class CspPolicySnapshotTests
     [Theory]
     [InlineData("static reading page", "/", false, true)]
     [InlineData("not-found page", "/not-found", false, true)]
+    [InlineData("error page", "/Error", false, true)]
     [InlineData("admin page", "/admin/posts", true, false)]
+    [InlineData("post editor", "/admin/posts/new", true, false)]
+    [InlineData("staff drafts page", "/editor", true, false)]
     [InlineData("login redirect", "/login", false, false)]
-    public async Task OnlyAStaticReadingPage_ShipsTrustedTypes_AndOnlyInReportOnly(
+    [InlineData("sign-out interstitial", "/logout/interstitial", false, false)]
+    public async Task OnlyAStaticDocument_EnforcesTrustedTypes_AndNoKindSendsAReportOnlyHeader(
         string kind, string path, bool signedIn, bool expected)
     {
-        // blazor.web.js (enhanced navigation) violates require-trusted-types-for on every
-        // reading page (10c item 0), so the directives are reported, not enforced, and the
-        // enforcing header never carries them.
         using var factory = CreateFactory(signedIn);
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost"),
+        });
         using var response = await client.GetAsync(path);
 
-        response.Headers.GetValues("Content-Security-Policy").Single().Should().NotContain("trusted-types",
-            $"the {kind}'s enforcing policy must not carry Trusted Types while blazor.web.js violates it");
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
         if (expected)
         {
-            response.Headers.GetValues("Content-Security-Policy-Report-Only").Should().ContainSingle().Which
-                .Should().Be(CspSnapshots.For("static reading page, report-only"));
+            policy.Should().Contain("; require-trusted-types-for 'script'; trusted-types 'none'; ",
+                $"the {kind} loads no blazor.web.js, so Trusted Types are enforced on it");
         }
         else
         {
-            response.Headers.Contains("Content-Security-Policy-Report-Only").Should().BeFalse(
-                $"the {kind} has no Trusted Types report-only policy (only the measured reading pages do)");
+            policy.Should().NotContain("trusted-types", $"the {kind} carries no Trusted Types policy");
         }
+
+        response.Headers.Contains("Content-Security-Policy-Report-Only").Should().BeFalse($"the {kind} sends no report-only policy");
     }
 
     internal static WebApplicationFactory<Program> CreateFactory(bool signedIn) =>

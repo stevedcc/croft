@@ -21,32 +21,36 @@ public class CspPositiveControlTests : StaticReadingTest
 
     private static string _postSlug = string.Empty;
 
-    /// <summary>The forbidden act, the directive that must refuse it, and a script returning true when the act had no effect.</summary>
-    private static readonly (string Name, string Act, string Directive, string Blocked, string NoEffect)[] Controls =
+    /// <summary>The forbidden act, the directive that must refuse it, and a script returning true when the act had no effect.
+    /// <c>Element</c> is for the two acts enforced Trusted Types would stop before the policy under test is asked
+    /// (a script and an event handler injected from script): it is put into the HTML the server sent instead, and
+    /// the act is what is left to do on the loaded page.</summary>
+    private static readonly (string Name, string? Element, string Act, string Directive, string Blocked, string NoEffect)[] Controls =
     [
-        ("an injected <style> element", "() => { const s = document.createElement('style'); s.textContent = 'body { outline: 7px solid rgb(1, 2, 3) }'; document.head.appendChild(s); }",
+        ("an injected <style> element", null, "() => { const s = document.createElement('style'); s.textContent = 'body { outline: 7px solid rgb(1, 2, 3) }'; document.head.appendChild(s); }",
             "style-src-elem", "inline", "() => getComputedStyle(document.body).outlineWidth !== '7px'"),
-        ("a style attribute set from script", "() => { document.body.setAttribute('style', 'outline: 7px solid rgb(1, 2, 3)'); }",
+        ("a style attribute set from script", null, "() => { document.body.setAttribute('style', 'outline: 7px solid rgb(1, 2, 3)'); }",
             "style-src-attr", "inline", "() => getComputedStyle(document.body).outlineWidth !== '7px'"),
-        ("an image from another origin", $"() => {{ const i = new Image(); i.id = 'csp-control-img'; i.src = '{Foreign}/pixel.png'; document.body.appendChild(i); }}",
+        ("an image from another origin", null, $"() => {{ const i = new Image(); i.id = 'csp-control-img'; i.src = '{Foreign}/pixel.png'; document.body.appendChild(i); }}",
             "img-src", "csp-control.invalid", "() => document.getElementById('csp-control-img').naturalWidth === 0"),
-        ("a fetch to another origin", $"() => {{ window.__fetchSettled = fetch('{Foreign}/data').then(() => 'resolved', () => 'rejected'); }}",
+        ("a fetch to another origin", null, $"() => {{ window.__fetchSettled = fetch('{Foreign}/data').then(() => 'resolved', () => 'rejected'); }}",
             "connect-src", "csp-control.invalid", "async () => (await window.__fetchSettled) === 'rejected'"),
-        ("a font from another origin", $"() => {{ window.__fontSettled = new FontFace('csp-control', 'url({Foreign}/f.woff2)').load().then(() => 'loaded', () => 'failed'); }}",
+        ("a font from another origin", null, $"() => {{ window.__fontSettled = new FontFace('csp-control', 'url({Foreign}/f.woff2)').load().then(() => 'loaded', () => 'failed'); }}",
             "font-src", "csp-control.invalid", "async () => (await window.__fontSettled) === 'failed'"),
-        ("an inline script element", "() => { const s = document.createElement('script'); s.textContent = 'window.__inlineRan = true'; document.head.appendChild(s); }",
+        ("an inline script element", "<script>window.__inlineRan = true</script>", "() => {}",
             "script-src-elem", "inline", "() => window.__inlineRan !== true"),
-        ("an inline event handler", "() => { const b = document.createElement('button'); b.id = 'csp-control-handler'; b.setAttribute('onclick', 'window.__handlerRan = true'); document.body.appendChild(b); b.click(); }",
+        ("an inline event handler", "<button id=\"csp-control-handler\" onclick=\"window.__handlerRan = true\"></button>",
+            "() => document.getElementById('csp-control-handler').click()",
             "script-src-attr", "inline", "() => window.__handlerRan !== true"),
-        ("an iframe", "() => { const f = document.createElement('iframe'); f.src = '/'; document.body.appendChild(f); }",
+        ("an iframe", null, "() => { const f = document.createElement('iframe'); f.src = '/'; document.body.appendChild(f); }",
             "frame-src", "localhost", "() => { const f = document.querySelector('iframe'); return f !== null && !f.contentDocument?.querySelector('#sidebar-nav'); }"),
     ];
 
     public static IEnumerable<TestCaseData> ControlCases() =>
-        Controls.Select(c => new TestCaseData(c.Name, c.Act, c.Directive, c.Blocked, c.NoEffect).SetName($"Policy_Refuses_{c.Directive}_{c.Name.Replace(' ', '_').Replace("<", string.Empty).Replace(">", string.Empty)}"));
+        Controls.Select(c => new TestCaseData(c.Name, c.Element, c.Act, c.Directive, c.Blocked, c.NoEffect).SetName($"Policy_Refuses_{c.Directive}_{c.Name.Replace(' ', '_').Replace("<", string.Empty).Replace(">", string.Empty)}"));
 
     [TestCaseSource(nameof(ControlCases))]
-    public async Task ThePolicy_RefusesWhatItForbids_AndSaysSo(string what, string act, string directive, string blocked, string noEffect)
+    public async Task ThePolicy_RefusesWhatItForbids_AndSaysSo(string what, string? element, string act, string directive, string blocked, string noEffect)
     {
         await EnsureFixturesAsync();
         var probe = await CspViolationProbe.AttachAsync(Page);
@@ -56,6 +60,12 @@ public class CspPositiveControlTests : StaticReadingTest
         Assert.That(probe.Violations, Is.Empty, "the page itself is clean before the forbidden act");
 
         await probe.StepAsync(what);
+        if (element is not null)
+        {
+            await LoadWithInsertedElementAsync($"{BaseUrl}/post/{_postSlug}", element);
+            await WaitForInteractiveAsync(Page);
+        }
+
         await Page.EvaluateAsync(act);
         var violations = await WaitForViolationAsync(probe, directive, what);
 
